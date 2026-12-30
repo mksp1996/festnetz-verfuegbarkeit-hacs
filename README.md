@@ -1,6 +1,6 @@
 # Festnetz-Verfügbarkeit für Home Assistant (HACS)
 
-**Beta 0.1.0** — separate Integration für die adressbezogene Beobachtung von DSL, Kabel und Glasfaser in Deutschland. Kein Routerzugriff; keine Vertragsbestellung.
+**Beta 0.1.1** — separate Integration für die adressbezogene Beobachtung von DSL, Kabel und Glasfaser in Deutschland. Kein Routerzugriff; keine Vertragsbestellung.
 
 ## Was wird automatisch geprüft?
 
@@ -25,7 +25,10 @@ Der Vergleichs-Actor ist **nicht** eine offizielle CHECK24-API. Er ist ein Commu
 
 Bei manueller Installation den Ordner `custom_components/festnetz_verfuegbarkeit` nach `config/custom_components/` kopieren.
 
-## Entitäten
+## Geräte und Entitäten
+
+Seit 0.1.1 werden je Standort die 15 bekannten Anbieter als separate virtuelle Home-Assistant-Geräte mit je vier Entitäten registriert. Neue Anbieter erhalten ebenfalls ein eigenes Gerät. Das Gerät **Festnetz Übersicht** (bzw. der gewählte Anzeigename) enthält die drei Übersichtssensoren und den Aktualisierungsbutton. Bestehende Entitäts-IDs und Konfiguration bleiben unverändert. Für das Update in HACS erneut herunterladen und Home Assistant neu starten; die Integration nicht löschen oder neu einrichten. Die Geräte werden beim erneuten Laden automatisch zugeordnet.
+
 
 - Anbieter mit Angebot: Anzahl gemeldeter Anbieter, mit Anbieter-/Tarifdaten in Attribut `providers`; unbekannt, wenn alle Quellen fehlschlagen.
 - Datenquellen: ok / partial / error; je Quelle ein technischer Status in Attributen.

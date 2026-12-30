@@ -3,6 +3,7 @@ from homeassistant.components.sensor import SensorEntity, SensorDeviceClass, Sen
 from homeassistant.const import UnitOfDataRate
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .api import CATALOG
+from .device import overview_device, provider_device
 
 async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = entry.runtime_data
@@ -32,6 +33,7 @@ class Summary(Base):
     def __init__(self, coordinator, entry, key):
         self.key = key
         super().__init__(coordinator, entry, key, {"available_count":"Anbieter mit Angebot", "sources":"Datenquellen", "checked_at":"Letzter Prüfversuch"}[key])
+        self._attr_device_info = overview_device(entry)
         if key == "checked_at":
             self._attr_device_class = SensorDeviceClass.TIMESTAMP
     @property
@@ -59,6 +61,7 @@ class ProviderSensor(Base):
         self.provider, self.field = provider, field
         labels = {"status":"Status", "download_mbps":"Download", "upload_mbps":"Upload", "technology":"Technik"}
         super().__init__(coordinator, entry, f"{provider}_{field}", f"{name} {labels[field]}")
+        self._attr_device_info = provider_device(entry, provider, name, CATALOG.get(provider, ("", None))[1])
         if field in ("download_mbps", "upload_mbps"):
             self._attr_native_unit_of_measurement = UnitOfDataRate.MEGABITS_PER_SECOND
             self._attr_device_class = SensorDeviceClass.DATA_RATE
