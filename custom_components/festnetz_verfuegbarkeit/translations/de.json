@@ -1,0 +1,33 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Festnetz-Verfügbarkeit",
+        "description": "Die Anschlussadresse wird nur an aktivierte Quellen gesendet. Der optionale Apify-Vergleich sendet die Adresse an einen Drittanbieter und kann bei jeder Abfrage Kosten verursachen. Fehlende Angebote werden nicht als Nichtverfügbarkeit gewertet.",
+        "data": {
+          "name": "Anzeigename",
+          "postcode": "PLZ",
+          "city": "Ort",
+          "street": "Straße",
+          "house_number": "Hausnummer",
+          "house_number_suffix": "Hausnummerzusatz",
+          "district": "Ortsteil",
+          "interval": "Prüfintervall (Stunden)",
+          "telekom": "Telekom automatisch prüfen",
+          "stiegeler": "Stiegeler automatisch prüfen (regional)",
+          "enable_comparison": "CHECK24-Vergleich über Apify aktivieren (kostenpflichtiger Drittanbieter)",
+          "apify_token": "Apify API-Token (optional)",
+          "accept_comparison_cost": "Ich stimme wiederkehrenden möglichen Kosten und der Adressübermittlung an Apify zu"
+        }
+      }
+    },
+    "error": {
+      "invalid_address": "Bitte eine vollständige deutsche Adresse eingeben.",
+      "comparison_consent": "Für den Vergleich sind ein API-Token und die ausdrückliche Kosten-/Datenschutz-Zustimmung erforderlich.",
+      "no_source": "Mindestens eine Datenquelle aktivieren."
+    },
+    "abort": {
+      "already_configured": "Diese Adresse ist bereits eingerichtet."
+    }
+  }
+}

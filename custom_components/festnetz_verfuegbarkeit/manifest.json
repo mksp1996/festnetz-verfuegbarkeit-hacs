@@ -1,0 +1,14 @@
+{
+  "domain": "festnetz_verfuegbarkeit",
+  "name": "Festnetz-Verfügbarkeit",
+  "codeowners": [
+    "@mksp1996"
+  ],
+  "config_flow": true,
+  "documentation": "https://github.com/mksp1996/festnetz-verfuegbarkeit-hacs",
+  "issue_tracker": "https://github.com/mksp1996/festnetz-verfuegbarkeit-hacs/issues",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "requirements": [],
+  "version": "0.1.0"
+}

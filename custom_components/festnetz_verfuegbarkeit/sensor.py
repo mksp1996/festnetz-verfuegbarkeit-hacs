@@ -1,0 +1,76 @@
+"""Summary plus dynamically discovered provider entities."""
+from homeassistant.components.sensor import SensorEntity, SensorDeviceClass, SensorStateClass
+from homeassistant.const import UnitOfDataRate
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from .api import CATALOG
+
+async def async_setup_entry(hass, entry, async_add_entities):
+    coordinator = entry.runtime_data
+    known = set()
+    async_add_entities([Summary(coordinator, entry, "available_count"), Summary(coordinator, entry, "sources"),
+                        Summary(coordinator, entry, "checked_at")])
+    def add_new():
+        providers = coordinator.data["providers"] if coordinator.data else {}
+        new = []
+        for key in sorted(set(providers) - known):
+            known.add(key)
+            new.extend(ProviderSensor(coordinator, entry, key, field, providers[key]["name"])
+                       for field in ("status", "download_mbps", "upload_mbps", "technology"))
+        if new:
+            async_add_entities(new)
+    add_new()
+    entry.async_on_unload(coordinator.async_add_listener(add_new))
+
+class Base(CoordinatorEntity, SensorEntity):
+    _attr_has_entity_name = False
+    def __init__(self, coordinator, entry, key, label):
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_{key}"
+        self._attr_name = f"{entry.title} {label}"
+
+class Summary(Base):
+    def __init__(self, coordinator, entry, key):
+        self.key = key
+        super().__init__(coordinator, entry, key, {"available_count":"Anbieter mit Angebot", "sources":"Datenquellen", "checked_at":"Letzter Prüfversuch"}[key])
+        if key == "checked_at":
+            self._attr_device_class = SensorDeviceClass.TIMESTAMP
+    @property
+    def native_value(self):
+        data = self.coordinator.data
+        if self.key == "checked_at":
+            return data["checked_at"]
+        if self.key == "sources":
+            states = list(data["sources"].values())
+            return "ok" if states and all(x == "ok" for x in states) else "partial" if "ok" in states else "error"
+        if not any(x == "ok" for x in data["sources"].values()):
+            return None
+        return sum(row["status"] == "offered" for row in data["providers"].values())
+    @property
+    def extra_state_attributes(self):
+        if self.key == "available_count":
+            return {"providers": list(self.coordinator.data["providers"].values()),
+                    "scope": "reported_offers_only_not_complete_market"}
+        if self.key == "sources":
+            return dict(self.coordinator.data["sources"])
+        return {}
+
+class ProviderSensor(Base):
+    def __init__(self, coordinator, entry, provider, field, name):
+        self.provider, self.field = provider, field
+        labels = {"status":"Status", "download_mbps":"Download", "upload_mbps":"Upload", "technology":"Technik"}
+        super().__init__(coordinator, entry, f"{provider}_{field}", f"{name} {labels[field]}")
+        if field in ("download_mbps", "upload_mbps"):
+            self._attr_native_unit_of_measurement = UnitOfDataRate.MEGABITS_PER_SECOND
+            self._attr_device_class = SensorDeviceClass.DATA_RATE
+            self._attr_state_class = SensorStateClass.MEASUREMENT
+    @property
+    def native_value(self):
+        row = self.coordinator.data["providers"].get(self.provider)
+        return row.get(self.field) if row else ("unknown" if self.field == "status" else None)
+    @property
+    def extra_state_attributes(self):
+        if self.field != "status":
+            return {}
+        row = self.coordinator.data["providers"].get(self.provider, {})
+        return {"source":row.get("source"), "detail":row.get("detail"),
+                "check_url":CATALOG.get(self.provider, ("", None))[1]}
