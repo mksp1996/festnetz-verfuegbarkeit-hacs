@@ -23,7 +23,7 @@ CATALOG = {
     "m_net": ("M-net", "https://www.m-net.de/"),
     "ewe": ("EWE", "https://www.ewe.de/"),
     "dns_net": ("DNS:NET", "https://www.dns-net.de/"),
-    "htp": ("htp", "https://www.htp.net/"),
+    "htp": ("htp", "https://www.htp.net/internet-verfuegbarkeit-pruefen"),
     "wilhelm_tel": ("wilhelm.tel", "https://www.wilhelm-tel.de/"),
     "inexio": ("inexio", "https://www.inexio.net/"),
     "easybell": ("Easybell", "https://www.easybell.de/"),
@@ -40,6 +40,7 @@ class Result:
     upload_mbps: float | None = None
     source: str | None = None
     detail: str | None = None
+    evidence: dict | None = None
 
 def provider_id(name):
     key = unicodedata.normalize("NFKD", name.casefold())
@@ -118,10 +119,11 @@ async def collect(address, settings):
         "deutsche_glasfaser": direct.check_dg(address),
         "inexio": direct.check_inexio(address),
         "ewe": direct.check_ewe(address),
+        "htp": direct.check_htp(address),
     }
     blocked = {"vodafone": "captcha_required", "pyur": "captcha_required",
                "1und1": "direct_access_http_403", "o2": "no_verified_direct_interface",
-               "energis": "no_verified_direct_interface", "dns_net": "no_verified_direct_interface"}
+               "energis": "captcha_required", "dns_net": "no_verified_direct_interface"}
     results = {key: Result(key, name, "not_checked", detail=blocked.get(key, "no_verified_direct_interface"))
                for key, (name, _) in CATALOG.items()}
     statuses = {key: blocked.get(key, "manual_required") for key in CATALOG if key not in jobs}

@@ -76,4 +76,4 @@ class ProviderSensor(Base):
             return {}
         row = self.coordinator.data["providers"].get(self.provider, {})
         return {"source":row.get("source"), "detail":row.get("detail"),
-                "check_url":CATALOG.get(self.provider, ("", None))[1]}
+                "evidence":row.get("evidence"), "check_url":CATALOG.get(self.provider, ("", None))[1]}

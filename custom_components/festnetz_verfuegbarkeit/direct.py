@@ -39,8 +39,8 @@ def pick(items, predicate):
     return matches[0]
 
 
-def unknown(provider, detail="address_not_confirmed"):
-    return api.Result(provider, api.CATALOG[provider][0], "unknown", source=provider, detail=detail)
+def unknown(provider, detail="address_not_confirmed", evidence=None):
+    return api.Result(provider, api.CATALOG[provider][0], "unknown", source=provider, detail=detail, evidence=evidence)
 
 
 async def json_get(session, url, params):
@@ -111,10 +111,16 @@ def parse_dg(payload, address, house_id):
         or normalize(a.get("houseNumberExtension")) != normalize(address.house_number_suffix)
     ):
         return unknown("deutsche_glasfaser")
+    evidence = {
+        "address_confirmed": True,
+        "is_happy_flow": a.get("isHappyFlow") if isinstance(a.get("isHappyFlow"), bool) else None,
+        "project_is_bookable": payload.get("projectIsBookable") if isinstance(payload.get("projectIsBookable"), bool) else None,
+        "retail_offer_count": sum(isinstance(item, dict) and item.get("provider") == "DGH" for item in payload["offers"]),
+    }
     if a.get("isHappyFlow") is False and payload.get("projectIsBookable") is False:
-        return api.Result("deutsche_glasfaser", "Deutsche Glasfaser", "not_available", source="deutsche_glasfaser")
+        return api.Result("deutsche_glasfaser", "Deutsche Glasfaser", "not_available", source="deutsche_glasfaser", evidence=evidence)
     if a.get("isHappyFlow") is not True or payload.get("projectIsBookable") is not True:
-        return unknown("deutsche_glasfaser", "bookability_unclear")
+        return unknown("deutsche_glasfaser", "bookability_unclear", evidence)
     rows = []
     for item in payload["offers"]:
         if not isinstance(item, dict) or item.get("provider") != "DGH":
@@ -122,8 +128,8 @@ def parse_dg(payload, address, house_id):
         down = api.speed(item.get("bandwidth"))
         if down is not None and down > 0:
             rows.append(api.Result("deutsche_glasfaser", "Deutsche Glasfaser", "offered", "fiber", down,
-                                  None, "deutsche_glasfaser", "upload_not_provided"))
-    return api.strongest(rows) if rows else unknown("deutsche_glasfaser", "no_recognized_tariff")
+                                  None, "deutsche_glasfaser", "upload_not_provided", evidence))
+    return api.strongest(rows) if rows else unknown("deutsche_glasfaser", "no_recognized_tariff", evidence)
 
 
 async def check_dg(address):
@@ -242,13 +248,17 @@ async def check_ewe(address):
         if not isinstance(cities, list):
             return [unknown("ewe")]
         matches = [c for c in cities if isinstance(c, dict) and normalize(c.get("cityName")) == normalize(address.city)]
+        if not matches:
+            return [unknown("ewe", "city_not_found")]
         if address.district:
             matches = [c for c in matches if normalize(c.get("cityPart")) == normalize(address.district)]
         else:
             generic = [c for c in matches if not c.get("cityPart")]
             if generic:
                 matches = generic
-        if not matches or len({str(c.get("cityPart") or "") for c in matches}) != 1:
+        if not matches:
+            return [unknown("ewe", "district_not_found")]
+        if len({str(c.get("cityPart") or "") for c in matches}) != 1:
             return [unknown("ewe", "district_required")]
         city = matches[0]
         street_query = re.sub(r"(?:straße|strasse|str\.)$", "", address.street, flags=re.I).strip() or address.street
@@ -265,3 +275,88 @@ async def check_ewe(address):
                                   "streetName": names.pop(), "houseNumber": address.house_number + address.house_number_suffix,
                                   "configItemId": EWE_CONFIG})
         return [parse_ewe(payload)]
+
+
+HTP = "https://www.htp.net/internet-verfuegbarkeit-pruefen/ajax.call"
+
+
+def htp_city(value):
+    # The street lookup uses the municipality; the response may append a district.
+    return normalize(str(value or "").split(" (", 1)[0])
+
+
+def parse_htp(payload, address):
+    if not isinstance(payload, dict) or payload.get("success") != "true":
+        return unknown("htp", "address_not_confirmed")
+    row = payload.get("response")
+    if not isinstance(row, dict) or (
+        normalize(row.get("ZipCode")) != normalize(address.postcode)
+        or htp_city(row.get("City")) != normalize(address.city)
+        or normalize(row.get("Street")) != normalize(address.street)
+        or normalize(row.get("Housenumber")) != normalize(address.house_number + address.house_number_suffix)
+    ):
+        return unknown("htp")
+    area = row.get("Area")
+    if area == "buildup":
+        return api.Result("htp", "htp", "not_available", source="htp", detail="network_under_construction")
+    if area != "stock":
+        if row.get("Message") == "Es stehen keine Bandbreiten zur Verfügung.":
+            return api.Result("htp", "htp", "not_available", source="htp", detail="no_bandwidth")
+        return unknown("htp", "bookability_unclear")
+    products = row.get("Products")
+    if not isinstance(products, list):
+        return unknown("htp", "invalid_response")
+    technology = normalize(row.get("Technology"))
+    tech = "fiber" if technology in ("glasfaser", "ftth", "fttb") else (
+        "dsl" if technology in ("kupfer", "dsl", "vdsl") else "fixed_line")
+    offers = []
+    for product in products:
+        if not isinstance(product, dict) or product.get("Available") is not True:
+            continue
+        if not str(product.get("ProductKey", "")).startswith("pk_surf"):
+            continue
+        info = product.get("BandwidthInfos")
+        tiers = info.get("BandwidthInfo") if isinstance(info, dict) else None
+        if not isinstance(tiers, list):
+            continue
+        for tier in tiers:
+            if not isinstance(tier, dict):
+                continue
+            # The public order form uses these explicit rates in kbit/s.
+            down = api.speed(tier.get("MaxBandwidthDown"))
+            up = api.speed(tier.get("MaxBandwidthUp"))
+            if down and down > 0:
+                offers.append(api.Result("htp", "htp", "offered", tech, down / 1000,
+                                         up / 1000 if up is not None else None, "htp"))
+    return api.strongest(offers) if offers else unknown("htp", "no_recognized_tariff")
+
+
+async def check_htp(address):
+    async with aiohttp.ClientSession(timeout=TIMEOUT, headers={"X-Requested-With": "XMLHttpRequest"}) as session:
+        async def query(mode, **kwargs):
+            return await json_get(session, HTP, {
+                "nameSpace": "tx_auwhtp_ajaxavailabilitycheck" + ("zip" if mode == "Zip" else "address"),
+                "route": "availabilityCheck" + mode,
+                **{f"requestParameter[{k}]": v for k, v in kwargs.items()},
+            })
+        result = await query("Zip", zip=address.postcode)
+        if not isinstance(result, dict):
+            return [unknown("htp", "invalid_response")]
+        if result.get("success") == "false":
+            return [unknown("htp", "postcode_unknown_or_not_served")]
+        response = result.get("response")
+        streets = response.get("streets") if isinstance(response, dict) else None
+        if result.get("success") != "true" or not isinstance(streets, list):
+            return [unknown("htp", "invalid_response")]
+        matches = set()
+        for street in streets:
+            if not isinstance(street, str):
+                continue
+            match = re.fullmatch(r"(.+) \(([^()]+)\)", street)
+            if match and normalize(match[1]) == normalize(address.street) and normalize(match[2]) == normalize(address.city):
+                matches.add(street)
+        if len(matches) != 1:
+            return [unknown("htp")]
+        payload = await query("Number", zip=address.postcode, street=matches.pop(),
+                              number=address.house_number + address.house_number_suffix)
+        return [parse_htp(payload, address)]

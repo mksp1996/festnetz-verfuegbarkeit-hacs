@@ -53,9 +53,10 @@ class TestCollect(unittest.IsolatedAsyncioTestCase):
              patch.object(direct,"check_easybell",AsyncMock(return_value=[api.Result("easybell","Easybell","offered","dsl",100,40)])) as ea, \
              patch.object(direct,"check_dg",AsyncMock(return_value=[api.Result("deutsche_glasfaser","Deutsche Glasfaser","unknown")])) as dg, \
              patch.object(direct,"check_inexio",AsyncMock(return_value=[api.Result("inexio","inexio","offered","fiber")])) as ix, \
-             patch.object(direct,"check_ewe",AsyncMock(return_value=[api.Result("ewe","EWE","offered","fiber",1000)])) as ewe:
+             patch.object(direct,"check_ewe",AsyncMock(return_value=[api.Result("ewe","EWE","offered","fiber",1000)])) as ewe, \
+             patch.object(direct,"check_htp",AsyncMock(return_value=[api.Result("htp","htp","unknown")])) as htp:
             data=await api.collect(ADDR,{"telekom":False,"stiegeler":False,"enable_comparison":True,"apify_token":"old"})
-        for mock in (tel,sti,ea,dg,ix,ewe):
+        for mock in (tel,sti,ea,dg,ix,ewe,htp):
             mock.assert_awaited_once_with(ADDR)
         self.assertEqual(data["sources"]["telekom"],"captcha_required")
         self.assertEqual(data["providers"]["vodafone"]["status"],"not_checked")
@@ -78,3 +79,33 @@ class TestEWE(unittest.TestCase):
         self.assertEqual((r.status,r.download_mbps,r.upload_mbps),("offered",1000,None))
         self.assertEqual(direct.parse_ewe({"products":[],"errorCode":"NoProducts"}).status,"unknown")
         self.assertEqual(direct.parse_ewe({"products":[],"isPrePreMarketing":True}).status,"unknown")
+
+class TestHTP(unittest.TestCase):
+    def test_exact_address_and_rates(self):
+        row = {"ZipCode":"12345", "City":"Teststadt (Mitte)", "Street":"Teststr.",
+               "Housenumber":"1", "Area":"stock", "Technology":"Kupfer",
+               "Products":[{"ProductKey":"pk_surf_2026","Available":True,"BandwidthInfos":{
+                   "BandwidthInfo":[{"MaxBandwidthDown":"250000","MaxBandwidthUp":"40000"}]}}]}
+        result = direct.parse_htp({"success":"true","response":row}, ADDR)
+        self.assertEqual((result.status,result.technology,result.download_mbps,result.upload_mbps),("offered","dsl",250,40))
+        self.assertEqual(direct.parse_htp({"success":"true","response":{**row,"Housenumber":"2"}},ADDR).status,"unknown")
+        self.assertEqual(direct.parse_htp({"success":"true","response":{**row,"Area":"buildup"}},ADDR).status,"not_available")
+        self.assertEqual(direct.parse_htp({"success":"true","response":{**row,"Products":[]}},ADDR).status,"unknown")
+
+class TestDirectDiagnostics(unittest.IsolatedAsyncioTestCase):
+    async def test_ewe_city_missing_not_district_required(self):
+        with patch.object(direct,"ewe_post",AsyncMock(return_value=[])):
+            result = (await direct.check_ewe(ADDR))[0]
+        self.assertEqual(result.detail,"city_not_found")
+    async def test_ewe_ambiguous_district(self):
+        with patch.object(direct,"ewe_post",AsyncMock(return_value=[
+            {"cityName":"Teststadt","cityPart":"A"},{"cityName":"Teststadt","cityPart":"B"}])):
+            result = (await direct.check_ewe(ADDR))[0]
+        self.assertEqual(result.detail,"district_required")
+    def test_dg_uncertain_flags(self):
+        a={"houseId":"one","zipcode":"12345","city":"Teststadt","street":"Teststraße",
+           "houseNumber":1,"houseNumberExtension":None,"isHappyFlow":False}
+        r=direct.parse_dg({"address":a,"projectIsBookable":True,"offers":[]},ADDR,"one")
+        self.assertEqual(r.status,"unknown")
+        self.assertEqual(r.evidence,{"address_confirmed":True,"is_happy_flow":False,
+            "project_is_bookable":True,"retail_offer_count":0})
