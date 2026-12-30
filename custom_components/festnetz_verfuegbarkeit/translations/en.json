@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Fixed broadband availability",
-        "description": "Only enabled sources receive the address. Optional Apify comparison may incur recurring charges and sends the address to a third party.",
+        "description": "All supported providers are queried directly. Your address is sent only to those providers. No comparison service or API token.",
         "data": {
           "name": "Display name",
           "postcode": "Postal code",
@@ -12,19 +12,12 @@
           "house_number": "House number",
           "house_number_suffix": "House number suffix",
           "district": "District",
-          "interval": "Interval (hours)",
-          "telekom": "Enable Telekom",
-          "stiegeler": "Enable regional Stiegeler",
-          "enable_comparison": "Enable paid Apify comparison",
-          "apify_token": "Optional Apify API token",
-          "accept_comparison_cost": "I consent to recurring costs and transmitting the address to Apify"
+          "interval": "Interval (hours)"
         }
       }
     },
     "error": {
-      "invalid_address": "Invalid German address.",
-      "comparison_consent": "Token and explicit cost/privacy consent required.",
-      "no_source": "Enable at least one source."
+      "invalid_address": "Invalid German address."
     },
     "abort": {
       "already_configured": "Address already configured."

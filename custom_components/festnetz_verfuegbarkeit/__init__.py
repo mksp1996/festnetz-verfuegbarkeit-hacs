@@ -31,3 +31,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    if entry.version == 1:
+        data = dict(entry.data)
+        for key in ('enable_comparison', 'apify_token', 'accept_comparison_cost', 'telekom', 'stiegeler'):
+            data.pop(key, None)
+        hass.config_entries.async_update_entry(entry, data=data, version=2)
+    return entry.version == 2

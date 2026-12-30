@@ -10,7 +10,6 @@ import aiohttp
 from . import telekom
 
 STIEGELER = "https://stiegeler.com/wp-json/stiegeler-order/v1/availability"
-APIFY = "https://api.apify.com/v2/actors/mou_s~check24-dsl-internet-vergleich/run-sync-get-dataset-items"
 
 CATALOG = {
     "telekom": ("Telekom", "https://www.telekom.de/netz/dsl-vdsl-lte-verfuegbarkeit"),
@@ -27,6 +26,7 @@ CATALOG = {
     "htp": ("htp", "https://www.htp.net/"),
     "wilhelm_tel": ("wilhelm.tel", "https://www.wilhelm-tel.de/"),
     "inexio": ("inexio", "https://www.inexio.net/"),
+    "easybell": ("Easybell", "https://www.easybell.de/"),
     "energis": ("energis", "https://www.energis.de/"),
 }
 
@@ -108,80 +108,35 @@ async def check_telekom(address):
         result = Result("telekom", "Telekom", status, source="telekom_ace", detail=data.fiber_status)
     return [result]
 
-def parse_comparison(payload, address):
-    """Only explicit fixed-line tariffs in results for the requested city/ZIP.
-    The Actor is external; its response has no street/building ID to cross-check.
-    Absence of an offer never proves unavailability.
-    """
-    if not isinstance(payload, list):
-        raise ValueError("Invalid comparison data")
-    rows = {}
-    for item in payload:
-        if not isinstance(item, dict):
-            raise ValueError("Invalid tariff")
-        if str(item.get("zip", "")) != address.postcode or str(item.get("city", "")).strip().casefold() != address.city.casefold():
-            continue
-        if item.get("isLTE5G") is not False:
-            continue
-        name = item.get("provider")
-        if not isinstance(name, str) or not name.strip() or len(name) > 80:
-            continue
-        key = provider_id(name)
-        if not key:
-            continue
-        down = speed(item.get("speedMbit"))
-        if down is None or down <= 0:
-            continue
-        tariff = str(item.get("tariffName", "")).casefold()
-        tech = ("fiber" if item.get("isGlasfaser") is True
-                else "cable" if any(k in tariff for k in ("kabel", "cable"))
-                else "dsl" if "dsl" in tariff else "fixed_line")
-        result = Result(key, CATALOG.get(key, (name.strip(),))[0], "offered", tech, down,
-                        None, "check24_apify", "external_comparison_not_independently_address_verified")
-        if key not in rows:
-            rows[key] = result
-        else:
-            rows[key] = strongest([rows[key], result])
-    return list(rows.values())
-
-async def check_comparison(address, token):
-    request = {"addresses": [{"zip": address.postcode, "city": address.city, "street": address.street,
-                              "streetNumber": address.house_number + address.house_number_suffix}],
-               "customerType": "new", "maxResultsPerAddress": 0}
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=180)) as session:
-        async with session.post(APIFY, json=request, headers={"Authorization": "Bearer " + token},
-                                allow_redirects=False) as response:
-            if response.status not in (200, 201):
-                raise ValueError("Comparison HTTP failure")
-            return parse_comparison(await response.json(content_type=None), address)
-
 async def collect(address, settings):
-    jobs = {}
-    if settings.get("telekom", True):
-        jobs["telekom"] = check_telekom(address)
-    if settings.get("stiegeler", False):
-        jobs["stiegeler"] = check_stiegeler(address)
-    if settings.get("enable_comparison") and settings.get("apify_token"):
-        jobs["check24_apify"] = check_comparison(address, settings["apify_token"])
-    results = {key: Result(key, name, "not_checked", detail="no_enabled_automatic_source")
+    """All supported providers run on every check; no comparison service."""
+    from . import direct
+    jobs = {
+        "telekom": check_telekom(address),
+        "stiegeler": check_stiegeler(address),
+        "easybell": direct.check_easybell(address),
+        "deutsche_glasfaser": direct.check_dg(address),
+        "inexio": direct.check_inexio(address),
+        "ewe": direct.check_ewe(address),
+    }
+    blocked = {"vodafone": "captcha_required", "pyur": "captcha_required",
+               "1und1": "direct_access_http_403", "o2": "no_verified_direct_interface",
+               "energis": "no_verified_direct_interface", "dns_net": "no_verified_direct_interface"}
+    results = {key: Result(key, name, "not_checked", detail=blocked.get(key, "no_verified_direct_interface"))
                for key, (name, _) in CATALOG.items()}
-    statuses = {}
+    statuses = {key: blocked.get(key, "manual_required") for key in CATALOG if key not in jobs}
     for source, value in zip(jobs, await asyncio.gather(*jobs.values(), return_exceptions=True)):
+        if isinstance(value, asyncio.CancelledError):
+            raise value
         if isinstance(value, Exception):
-            statuses[source] = "captcha_required" if isinstance(value, telekom.CaptchaRequired) else "error"
-            if source in results:
-                results[source] = Result(source, CATALOG[source][0], "unknown", source=source, detail=statuses[source])
+            status = "captcha_required" if isinstance(value, telekom.CaptchaRequired) else "error"
+            if isinstance(value, direct.DirectError) and str(value) in ("http_401","http_403","http_429"):
+                status = str(value)
+            statuses[source] = status
+            results[source] = Result(source, CATALOG[source][0], "unknown", source=source, detail=status)
             continue
-        statuses[source] = "ok"
+        statuses[source] = "ok" if value and value[0].status != "unknown" else "unknown"
         for row in value:
-            existing = results.get(row.provider)
-            if existing and existing.status == "offered":
-                if row.status == "offered":
-                    # Preserve both directions from the chosen tariff. Prefer direct data on ties.
-                    if (row.download_mbps or 0) > (existing.download_mbps or 0):
-                        results[row.provider] = row
-                continue
-            if row.status == "offered" or not existing or existing.status == "not_checked" or source != "check24_apify":
-                results[row.provider] = row
+            results[row.provider] = row
     return {"providers": {key: asdict(value) for key, value in results.items()},
             "sources": statuses, "checked_at": datetime.now(timezone.utc)}

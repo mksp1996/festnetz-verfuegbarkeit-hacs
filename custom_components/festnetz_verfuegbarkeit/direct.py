@@ -1,0 +1,267 @@
+"""Read-only public provider checks; never bypass interactive challenges.
+
+All address matching is exact after normalization of common spelling variants.
+A missing address is unknown, not proof that no service exists.
+"""
+import re
+import unicodedata
+
+import aiohttp
+
+from . import api
+
+EASYBELL = "https://www.easybell.de/api/provider-availabilities/TAL"
+DG = "https://www.deutsche-glasfaser.de"
+INEXIO = "https://www.inexio.net/"
+TIMEOUT = aiohttp.ClientTimeout(total=18)
+
+
+class DirectError(Exception):
+    """Sanitized technical failure; no address or request URL in log output."""
+
+
+def normalize(value):
+    text = unicodedata.normalize("NFKC", str(value or "")).casefold().strip()
+    text = re.sub(r"str\.(?=\s|$)", "strasse", text)
+    text = re.sub(r"straße(?=\s|$)", "strasse", text)
+    return re.sub(r"\s+", "", text)
+
+
+def pick(items, predicate):
+    if not isinstance(items, list):
+        raise DirectError("invalid_address_list")
+    matches = [item for item in items if isinstance(item, dict) and predicate(item)]
+    if not matches:
+        return None
+    ids = {str(item.get("id")) for item in matches if item.get("id") is not None}
+    if len(ids) != 1 or any(item.get("id") is None for item in matches):
+        return None
+    return matches[0]
+
+
+def unknown(provider, detail="address_not_confirmed"):
+    return api.Result(provider, api.CATALOG[provider][0], "unknown", source=provider, detail=detail)
+
+
+async def json_get(session, url, params):
+    async with session.get(url, params=params, allow_redirects=False) as response:
+        if response.status in (401, 403, 429):
+            raise DirectError(f"http_{response.status}")
+        if response.status != 200:
+            raise DirectError("http_error")
+        return await response.json(content_type=None)
+
+
+def parse_easybell(payload, address):
+    if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+        raise DirectError("invalid_response")
+    returned = payload.get("address")
+    if not isinstance(returned, dict) or (
+        normalize(returned.get("zipCode")) != normalize(address.postcode)
+        or normalize(returned.get("city")) != normalize(address.city)
+        or normalize(returned.get("street")) != normalize(address.street)
+        or normalize(returned.get("houseNumber")) != normalize(address.house_number + address.house_number_suffix)
+    ):
+        return unknown("easybell")
+    if payload.get("errorMessages"):
+        return unknown("easybell", "provider_error")
+    if payload.get("canOrder") is False:
+        return api.Result("easybell", "Easybell", "not_available", source="easybell")
+    if payload.get("canOrder") is not True:
+        return unknown("easybell", "invalid_order_flag")
+    rows = []
+    for item in payload["results"]:
+        if not isinstance(item, dict):
+            continue
+        line = str(item.get("line", "")).casefold()
+        if line in ("ftth", "fttb", "fiber", "glasfaser"):
+            tech = "fiber"
+        elif line in ("vdsl", "adsl", "annexj", "annexb"):
+            tech = "dsl"
+        else:
+            continue
+        bandwidth = item.get("bandwidth")
+        if not isinstance(bandwidth, dict):
+            continue
+        d, u = bandwidth.get("download"), bandwidth.get("upload")
+        down = api.speed(d.get("maxBandwidthMbit")) if isinstance(d, dict) else None
+        up = api.speed(u.get("maxBandwidthMbit")) if isinstance(u, dict) else None
+        if down is not None and down > 0:
+            rows.append(api.Result("easybell", "Easybell", "offered", tech, down, up, "easybell"))
+    # Carrier codes are wholesale data, not proof that the carrier's retail brand is available.
+    return api.strongest(rows) if rows else unknown("easybell", "no_recognized_fixed_line_tariff")
+
+
+async def check_easybell(address):
+    async with aiohttp.ClientSession(timeout=TIMEOUT) as session:
+        payload = await json_get(session, EASYBELL, {"exact_address": "true", "zip_code": address.postcode,
+            "city": address.city, "street": address.street, "house_number": address.house_number + address.house_number_suffix})
+    return [parse_easybell(payload, address)]
+
+
+def parse_dg(payload, address, house_id):
+    if not isinstance(payload, dict) or not isinstance(payload.get("offers"), list):
+        raise DirectError("invalid_response")
+    a = payload.get("address")
+    if not isinstance(a, dict) or a.get("houseId") != house_id or (
+        normalize(a.get("zipcode")) != normalize(address.postcode)
+        or normalize(a.get("city")) != normalize(address.city)
+        or normalize(a.get("street")) != normalize(address.street)
+        or normalize(a.get("houseNumber")) != normalize(address.house_number)
+        or normalize(a.get("houseNumberExtension")) != normalize(address.house_number_suffix)
+    ):
+        return unknown("deutsche_glasfaser")
+    if a.get("isHappyFlow") is False and payload.get("projectIsBookable") is False:
+        return api.Result("deutsche_glasfaser", "Deutsche Glasfaser", "not_available", source="deutsche_glasfaser")
+    if a.get("isHappyFlow") is not True or payload.get("projectIsBookable") is not True:
+        return unknown("deutsche_glasfaser", "bookability_unclear")
+    rows = []
+    for item in payload["offers"]:
+        if not isinstance(item, dict) or item.get("provider") != "DGH":
+            continue
+        down = api.speed(item.get("bandwidth"))
+        if down is not None and down > 0:
+            rows.append(api.Result("deutsche_glasfaser", "Deutsche Glasfaser", "offered", "fiber", down,
+                                  None, "deutsche_glasfaser", "upload_not_provided"))
+    return api.strongest(rows) if rows else unknown("deutsche_glasfaser", "no_recognized_tariff")
+
+
+async def check_dg(address):
+    async with aiohttp.ClientSession(timeout=TIMEOUT) as session:
+        c = await json_get(session, DG + "/api/ac/city", {"query": address.postcode})
+        city = pick(c.get("items"), lambda x: normalize(x.get("zipcode")) == normalize(address.postcode)
+                    and normalize(x.get("city")) == normalize(address.city))
+        if not city:
+            return [unknown("deutsche_glasfaser")]
+        s = await json_get(session, DG + "/api/ac/street", {"zipcode": address.postcode, "city_id": city["id"]})
+        street = pick(s.get("items"), lambda x: normalize(x.get("name")) == normalize(address.street))
+        if not street:
+            return [unknown("deutsche_glasfaser")]
+        h = await json_get(session, DG + "/api/ac/street-nr", {"street_id": street["id"]})
+        house = pick(h.get("items"), lambda x: normalize(x.get("houseNumber")) == normalize(address.house_number)
+                     and normalize(x.get("houseNumberExtension")) == normalize(address.house_number_suffix))
+        if not house:
+            return [unknown("deutsche_glasfaser")]
+        payload = await json_get(session, DG + "/api/dg/offer-list", {"provider": "DGH", "houseId": house["id"]})
+        return [parse_dg(payload, address, house["id"])]
+
+
+def parse_inexio(payload):
+    if not isinstance(payload, dict) or payload.get("status") != 0:
+        return unknown("inexio", "invalid_response")
+    if payload.get("isBookable") is False:
+        return api.Result("inexio", "inexio", "not_available", source="inexio")
+    if payload.get("isBookable") is not True:
+        return unknown("inexio", "bookability_unclear")
+    technology = "fiber" if payload.get("isFtthAvailable") is True else (
+        "dsl" if payload.get("isFttcAvailable") is True else "fixed_line")
+    # The modal contains promotional maximums, not necessarily address-specific rates.
+    return api.Result("inexio", "inexio", "offered", technology, None, None, "inexio",
+                      "address_specific_speed_not_provided")
+
+
+async def check_inexio(address):
+    async with aiohttp.ClientSession(timeout=TIMEOUT) as session:
+        async with session.get(INEXIO, allow_redirects=False) as response:
+            if response.status != 200:
+                raise DirectError("session_http_error")
+            await response.read()
+        async def query(**kwargs):
+            params = {"type": "5000", **{f"tx_a3bvcheck_vcheck[{k}]": v for k, v in kwargs.items()}}
+            return await json_get(session, INEXIO, params)
+        async def choose(action, field, value, **known):
+            data = await query(controller="Ajax", action=action, **{field: value}, **known)
+            if data.get("status") != 0 or not isinstance(data.get("items"), dict):
+                raise DirectError("invalid_address_response")
+            item = pick(data["items"].get("results"), lambda x: normalize(x.get("text")) == normalize(value))
+            return item["id"] if item else None
+        z = await choose("suggestZip", "zip", address.postcode)
+        if z is None:
+            return [unknown("inexio")]
+        c = await choose("suggestCity", "city", address.city, zip=z)
+        if c is None:
+            return [unknown("inexio")]
+        s = await choose("suggestStreet", "street", address.street, zip=z, city=c)
+        if s is None:
+            return [unknown("inexio")]
+        n = await choose("suggestNumber", "number", address.house_number + address.house_number_suffix, zip=z, city=c, street=s)
+        if n is None:
+            return [unknown("inexio")]
+        # Sets only the selected address in the anonymous availability session, not an order.
+        result = await query(controller="Ajax", action="setAddress", zip=z, city=c, street=s, number=n)
+        if result.get("status") not in (0, 6):
+            return [unknown("inexio", "address_selection_failed")]
+        return [parse_inexio(await query(controller="Modal", action="get"))]
+
+EWE = "https://www.ewe.de/api/ratecalculatorinternet/"
+EWE_CONFIG = "{39928999-36A4-4DA7-92D9-09B914CAC8C3}"
+
+
+async def ewe_post(session, action, data):
+    import json
+    async with session.post(EWE + action, data=json.dumps(data),
+                            headers={"Content-Type": "text/plain;charset=UTF-8"},
+                            allow_redirects=False) as response:
+        if response.status in (401, 403, 429):
+            raise DirectError(f"http_{response.status}")
+        if response.status != 200:
+            raise DirectError("http_error")
+        return await response.json(content_type=None)
+
+
+def parse_ewe(payload):
+    if not isinstance(payload, dict) or not isinstance(payload.get("products"), list):
+        return unknown("ewe", "invalid_response")
+    if payload.get("isPrePreMarketing") is True:
+        return unknown("ewe", "premarketing_only")
+    rows = []
+    for product in payload["products"]:
+        if not isinstance(product, dict) or product.get("priceOnRequest") is not False:
+            continue
+        ptype = product.get("productType")
+        name = product.get("itemName")
+        if not isinstance(name, str) or ptype not in ("LWL", "DSL"):
+            continue
+        # The provider's displayed retail product names explicitly include Mbps.
+        match = re.match(r"^(Glasfaser|DSL)\s+(\d+(?:\.\d{3})*)\b", name, re.I)
+        if not match:
+            continue
+        down = api.speed(match[2].replace(".", ""))
+        if down and down > 0:
+            rows.append(api.Result("ewe", "EWE", "offered", "fiber" if ptype == "LWL" else "dsl",
+                                   down, None, "ewe", "offer_not_activation_guarantee"))
+    if rows:
+        return api.strongest(rows)
+    # No house ID or echoed address in the ranking response: absence is inconclusive.
+    return unknown("ewe", "no_address_confirmed_offer")
+
+
+async def check_ewe(address):
+    async with aiohttp.ClientSession(timeout=TIMEOUT) as session:
+        cities = await ewe_post(session, "getcities", {"zipCode": address.postcode})
+        if not isinstance(cities, list):
+            return [unknown("ewe")]
+        matches = [c for c in cities if isinstance(c, dict) and normalize(c.get("cityName")) == normalize(address.city)]
+        if address.district:
+            matches = [c for c in matches if normalize(c.get("cityPart")) == normalize(address.district)]
+        else:
+            generic = [c for c in matches if not c.get("cityPart")]
+            if generic:
+                matches = generic
+        if not matches or len({str(c.get("cityPart") or "") for c in matches}) != 1:
+            return [unknown("ewe", "district_required")]
+        city = matches[0]
+        street_query = re.sub(r"(?:straße|strasse|str\.)$", "", address.street, flags=re.I).strip() or address.street
+        streets = await ewe_post(session, "getstreets", {"zipCode": address.postcode,
+                                  "cityName": city["cityName"], "streetName": street_query})
+        if not isinstance(streets, list):
+            return [unknown("ewe")]
+        names = {s["streetName"] for s in streets if isinstance(s, dict) and isinstance(s.get("streetName"), str)
+                 and normalize(s["streetName"]) == normalize(address.street)}
+        if len(names) != 1:
+            return [unknown("ewe")]
+        payload = await ewe_post(session, "getranking", {"zipCode": address.postcode,
+                                  "cityName": city["cityName"], "cityPart": city.get("cityPart") or "",
+                                  "streetName": names.pop(), "houseNumber": address.house_number + address.house_number_suffix,
+                                  "configItemId": EWE_CONFIG})
+        return [parse_ewe(payload)]
