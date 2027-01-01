@@ -117,10 +117,23 @@ def parse_dg(payload, address, house_id):
         "project_is_bookable": payload.get("projectIsBookable") if isinstance(payload.get("projectIsBookable"), bool) else None,
         "retail_offer_count": sum(isinstance(item, dict) and item.get("provider") == "DGH" for item in payload["offers"]),
     }
-    if a.get("isHappyFlow") is False and payload.get("projectIsBookable") is False:
-        return api.Result("deutsche_glasfaser", "Deutsche Glasfaser", "not_available", source="deutsche_glasfaser", evidence=evidence)
+    # The public residential wizard treats a non-bookable project OR a negative
+    # address flow as an unavailable online order, independently of tariff cards.
+    # This says nothing about a physical connection or future construction.
+    phase = payload.get("projectStatusGroupTitle")
+    if phase in ("Vorbereitung", "Nachfragebündelung", "In Prüfung", "Planungsphase",
+                 "Bauphase", "Inbetriebnahme", "Netz aktiv"):
+        evidence["project_phase"] = phase
+    if payload.get("projectIsBookable") is False:
+        return api.Result("deutsche_glasfaser", "Deutsche Glasfaser", "not_available",
+                          source="deutsche_glasfaser", detail="project_not_bookable", evidence=evidence)
+    if a.get("isHappyFlow") is False:
+        return api.Result("deutsche_glasfaser", "Deutsche Glasfaser", "not_available",
+                          source="deutsche_glasfaser", detail="address_not_bookable_online", evidence=evidence)
     if a.get("isHappyFlow") is not True or payload.get("projectIsBookable") is not True:
         return unknown("deutsche_glasfaser", "bookability_unclear", evidence)
+    if a.get("connectionScenario") == "ORP_UC_E01":
+        return unknown("deutsche_glasfaser", "dwelling_unit_check_required", evidence)
     rows = []
     for item in payload["offers"]:
         if not isinstance(item, dict) or item.get("provider") != "DGH":

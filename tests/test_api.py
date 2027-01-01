@@ -108,10 +108,21 @@ class TestDirectDiagnostics(unittest.IsolatedAsyncioTestCase):
     def test_dg_uncertain_flags(self):
         a={"houseId":"one","zipcode":"12345","city":"Teststadt","street":"Teststraße",
            "houseNumber":1,"houseNumberExtension":None,"isHappyFlow":False}
-        r=direct.parse_dg({"address":a,"projectIsBookable":True,"offers":[]},ADDR,"one")
-        self.assertEqual(r.status,"unknown")
+        offers=[{"provider":"DGH","bandwidth":100},{"provider":"DGH","bandwidth":300},
+                {"provider":"DGH","bandwidth":500},{"provider":"DGH","bandwidth":1000}]
+        payload={"address":a,"projectIsBookable":True,"offers":offers,"projectStatusGroupTitle":"Planungsphase"}
+        r=direct.parse_dg(payload,ADDR,"one")
+        self.assertEqual((r.status,r.detail,r.download_mbps),("not_available","address_not_bookable_online",None))
         self.assertEqual(r.evidence,{"address_confirmed":True,"is_happy_flow":False,
-            "project_is_bookable":True,"retail_offer_count":0})
+            "project_is_bookable":True,"retail_offer_count":4,"project_phase":"Planungsphase"})
+        r=direct.parse_dg({**payload,"address":{**a,"isHappyFlow":True},"projectIsBookable":False},ADDR,"one")
+        self.assertEqual((r.status,r.detail),("not_available","project_not_bookable"))
+        r=direct.parse_dg({**payload,"address":{**a,"isHappyFlow":None}},ADDR,"one")
+        self.assertEqual(r.status,"unknown")
+        r=direct.parse_dg({**payload,"address":{**a,"isHappyFlow":True,"connectionScenario":"ORP_UC_E01"}},ADDR,"one")
+        self.assertEqual((r.status,r.detail),("unknown","dwelling_unit_check_required"))
+        r=direct.parse_dg(payload,ADDR,"other")
+        self.assertEqual(r.status,"unknown")
 
 class TestAlternatives(unittest.TestCase):
     def test_netcologne_only_exact_actual_offers(self):

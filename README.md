@@ -1,6 +1,6 @@
 # Festnetz-Verfügbarkeit für Home Assistant (HACS)
 
-**Beta 0.3.0** — separate Integration für die adressbezogene Beobachtung von DSL, Kabel und Glasfaser in Deutschland. Kein Routerzugriff; keine Vertragsbestellung.
+**Beta 0.3.1** — separate Integration für die adressbezogene Beobachtung von DSL, Kabel und Glasfaser in Deutschland. Kein Routerzugriff; keine Vertragsbestellung.
 
 ## Automatische Direktabfragen (ohne Vergleichsdienst)
 
@@ -41,7 +41,7 @@ Bei manueller Installation den Ordner `custom_components/festnetz_verfuegbarkeit
 
 ## Geräte und Entitäten
 
-Seit 0.1.1 werden je Standort die bekannten Anbieter (16 in 0.3.0) als separate virtuelle Home-Assistant-Geräte mit je vier Entitäten registriert. Jeder unterstützte Anbieter erhält ein eigenes Gerät. Das Gerät **Festnetz Übersicht** (bzw. der gewählte Anzeigename) enthält die drei Übersichtssensoren und den Aktualisierungsbutton. Bestehende Entitäts-IDs und Konfiguration bleiben unverändert. Für das Update in HACS erneut herunterladen und Home Assistant neu starten; die Integration nicht löschen oder neu einrichten. Die Geräte werden beim erneuten Laden automatisch zugeordnet.
+Seit 0.1.1 werden je Standort die bekannten Anbieter (16 in 0.3.1) als separate virtuelle Home-Assistant-Geräte mit je vier Entitäten registriert. Jeder unterstützte Anbieter erhält ein eigenes Gerät. Das Gerät **Festnetz Übersicht** (bzw. der gewählte Anzeigename) enthält die drei Übersichtssensoren und den Aktualisierungsbutton. Bestehende Entitäts-IDs und Konfiguration bleiben unverändert. Für das Update in HACS erneut herunterladen und Home Assistant neu starten; die Integration nicht löschen oder neu einrichten. Die Geräte werden beim erneuten Laden automatisch zugeordnet.
 
 
 - Anbieter mit Angebot: Anzahl gemeldeter Anbieter, mit Anbieter-/Tarifdaten in Attribut `providers`; unbekannt, wenn alle Quellen fehlschlagen.
@@ -49,7 +49,7 @@ Seit 0.1.1 werden je Standort die bekannten Anbieter (16 in 0.3.0) als separate 
 - Letzter Prüfversuch: Zeitstempel (auch bei Fehlern).
 - Je Anbieter: Status, höchste gemeldete Downloadrate, dazugehöriger Upload, Technik.
 - Jetzt prüfen: manueller Refresh (frühestens eine Stunde seit dem letzten Versuch).
-- Statuswerte: `offered` (Angebot gemeldet), `not_available` (explizit negativ), `unknown` (unklar/Fehler), `not_checked` (keine verifizierte automatische Schnittstelle). Fehlende Geschwindigkeit bleibt unbekannt; es wird kein Upload geschätzt. Deutsche Glasfaser meldet aktuell nur Download als strukturiertes Bandbreitenfeld, inexio nur Buchbarkeit und Technik. Bei EWE unterscheiden sich `city_not_found` (Ort nicht gefunden), `district_not_found` und `district_required` (mehrere Ortsteile). Bei Deutscher Glasfaser zeigen die Statusattribute `evidence` die Buchbarkeitsmerkmale und die Anzahl gemeldeter Tarife, ohne die konkrete Adresse offenzulegen. Technik `fixed_line` bedeutet Festnetz ohne sicher bestimmte Technologie.
+- Statuswerte: `offered` (Angebot gemeldet), `not_available` (explizit negativ), `unknown` (unklar/Fehler), `not_checked` (keine verifizierte automatische Schnittstelle). Fehlende Geschwindigkeit bleibt unbekannt; es wird kein Upload geschätzt. Deutsche Glasfaser meldet aktuell nur Download als strukturiertes Bandbreitenfeld, inexio nur Buchbarkeit und Technik. Bei EWE unterscheiden sich `city_not_found` (Ort nicht gefunden), `district_not_found` und `district_required` (mehrere Ortsteile). Bei Deutscher Glasfaser zeigen die Statusattribute `evidence` die Buchbarkeitsmerkmale, die Anzahl gelisteter Tarife und (wenn bekannt) die Projektphase, ohne die konkrete Adresse offenzulegen. Eine exakt bestätigte Adresse mit `is_happy_flow: false` oder einem nicht buchbaren Projekt wird seit 0.3.1 gemäß dem öffentlichen Privatkunden-Bestellablauf als `not_available` (derzeit nicht online buchbar) eingestuft, selbst wenn Tarife gelistet sind. Das bedeutet nicht, dass kein Ausbau geplant ist oder kein physischer Anschluss existiert. Technik `fixed_line` bedeutet Festnetz ohne sicher bestimmte Technologie.
 
 Beispiel für eine Benachrichtigung, wenn ein Anbieter neu ein Angebot meldet (Entitäts-ID in HA anpassen):
 
