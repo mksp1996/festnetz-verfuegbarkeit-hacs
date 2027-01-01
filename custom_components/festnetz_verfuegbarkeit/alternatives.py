@@ -127,21 +127,44 @@ def parse_o2(payload, address):
         upload = desc.get("uploadBandwidth")
         down = rate_text(download.get("content")) if isinstance(download, dict) else None
         up = rate_text(upload.get("content")) if isinstance(upload, dict) else None
+        # The public order response supplies a second, explicit tariff rate field.
+        tariff_up = rate_text(offer.get("tariffUploadBandWidth"))
+        if up is None or up <= 0:
+            up = tariff_up
+        nominal_down = down
+        cap = None
         # The address-specific maximum can be lower than the tariff headline.
         maxima = payload.get("maxBandwidthForAccessTechnology")
         maximum = maxima.get(offer["accessTechnology"]) if isinstance(maxima, dict) else None
         if isinstance(maximum, dict):
-            cap = api.speed(maximum.get("value"))
+            amount = api.speed(maximum.get("value"))
             unit = maximum.get("unit")
-            if cap is not None and unit in ("MEGABIT_PER_SECOND", "KILOBIT_PER_SECOND", "GIGABIT_PER_SECOND"):
-                cap *= {"MEGABIT_PER_SECOND":1, "KILOBIT_PER_SECOND":0.001, "GIGABIT_PER_SECOND":1000}[unit]
+            if amount is not None and unit in ("MEGABIT_PER_SECOND", "KILOBIT_PER_SECOND", "GIGABIT_PER_SECOND"):
+                cap = amount * {"MEGABIT_PER_SECOND":1, "KILOBIT_PER_SECOND":0.001, "GIGABIT_PER_SECOND":1000}[unit]
                 if down is not None:
                     down = min(down, cap)
         if down and down > 0:
-            found.append(api.Result("o2", "O2", "offered", tech, down, up, "o2",
-                                    "upload_not_provided" if up is None else None))
+            evidence = {"address_confirmed": True, "tariff_download_max_mbps": nominal_down,
+                        "tariff_upload_max_mbps": up}
+            if cap is not None:
+                evidence["address_download_max_mbps"] = cap
+            # A capped downstream does not establish a corresponding upstream.
+            # Keep the provider's advertised upstream visible, but do not claim
+            # it as an address-specific speed in this case.
+            capped = cap is not None and nominal_down is not None and cap < nominal_down
+            if capped and up is not None:
+                detail = "address_upload_not_provided_tariff_max_in_evidence"
+                up = None
+            elif up is not None:
+                detail = "tariff_upload_maximum_not_line_rate"
+                evidence["upload_speed_basis"] = "tariff_maximum"
+            else:
+                detail = "upload_not_provided"
+            found.append(api.Result("o2", "O2", "offered", tech, down, up, "o2", detail, evidence))
     if found:
-        return api.strongest(found)
+        # Keep equal capped rates associated with the closest advertised tier.
+        return max(found, key=lambda x: (x.download_mbps, x.upload_mbps or 0,
+                   -(x.evidence.get("tariff_download_max_mbps") or float("inf"))))
     if not offers and not row.get("buildingParts"):
         return api.Result("o2", "O2", "not_available", source="o2", detail="no_retail_offers")
     return unknown("o2", "no_confirmed_fixed_line_tariff")

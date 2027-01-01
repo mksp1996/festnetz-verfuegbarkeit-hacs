@@ -119,6 +119,11 @@ def parse_dg(payload, address, house_id):
         "project_is_bookable": payload.get("projectIsBookable") if isinstance(payload.get("projectIsBookable"), bool) else None,
         "retail_offer_count": sum(isinstance(item, dict) and item.get("provider") == "DGH" for item in payload["offers"]),
     }
+    # Listed project tariffs are informative, even when the address cannot be ordered.
+    # Never promote these numeric values to the availability sensors without bookability.
+    listed_downloads = {api.speed(item.get("bandwidth")) for item in payload["offers"]
+                        if isinstance(item, dict) and item.get("provider") == "DGH"}
+    evidence["listed_tariff_download_mbps"] = sorted(v for v in listed_downloads if v is not None and v > 0)
     # The public residential wizard treats a non-bookable project OR a negative
     # address flow as an unavailable online order, independently of tariff cards.
     # This says nothing about a physical connection or future construction.

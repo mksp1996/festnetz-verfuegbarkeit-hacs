@@ -22,5 +22,48 @@
     "abort": {
       "already_configured": "Address already configured."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Supplement an availability result",
+        "description": "Choose a provider. Automatic checks remain enabled.",
+        "data": {
+          "provider": "Provider"
+        }
+      },
+      "manual": {
+        "title": "Manual result: {provider}",
+        "description": "Use the official check for your configured address: {check_url}. Enter only a confirmed offer or explicit negative result, not a coverage map. Results expire after 30 days. Choose Remove to delete a result.",
+        "data": {
+          "status": "Result",
+          "technology": "Technology (for offers)",
+          "download_mbps": "Download in Mbit/s (optional)",
+          "upload_mbps": "Upload in Mbit/s (optional)",
+          "confirmed": "I performed the official check for this exact address"
+        }
+      }
+    },
+    "error": {
+      "confirmation_required": "Confirm that the official address check was performed.",
+      "invalid_manual_result": "Enter positive speeds in Mbit/s or leave unknown speeds blank. Leave both blank if unavailable."
+    }
+  },
+  "selector": {
+    "manual_status": {
+      "options": {
+        "offered": "Offer available",
+        "not_available": "Not available",
+        "remove": "Remove saved result"
+      }
+    },
+    "manual_technology": {
+      "options": {
+        "dsl": "DSL / VDSL",
+        "fiber": "Fiber",
+        "cable": "Cable",
+        "fixed_line": "Fixed line (unspecified)"
+      }
+    }
   }
 }

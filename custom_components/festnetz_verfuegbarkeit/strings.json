@@ -22,5 +22,48 @@
     "abort": {
       "already_configured": "Diese Adresse ist bereits eingerichtet."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Verfügbarkeit ergänzen",
+        "description": "Anbieter auswählen. Automatische Prüfungen bleiben aktiv.",
+        "data": {
+          "provider": "Anbieter"
+        }
+      },
+      "manual": {
+        "title": "Manuelles Ergebnis: {provider}",
+        "description": "Offizielle Prüfung für die eingerichtete Adresse durchführen: {check_url}. Nur bestätigte Angebote oder ausdrückliche Absagen, keine Angaben aus Ausbaukarten übernehmen. Das Ergebnis gilt 30 Tage. Mit Entfernen wird der Eintrag gelöscht.",
+        "data": {
+          "status": "Ergebnis",
+          "technology": "Technik (bei Angebot)",
+          "download_mbps": "Download in Mbit/s (optional)",
+          "upload_mbps": "Upload in Mbit/s (optional)",
+          "confirmed": "Ich habe die offizielle Prüfung für diese genaue Adresse durchgeführt"
+        }
+      }
+    },
+    "error": {
+      "confirmation_required": "Bitte die offizielle Prüfung dieser Adresse bestätigen.",
+      "invalid_manual_result": "Positive Geschwindigkeiten in Mbit/s angeben oder unbekannte Werte leer lassen. Bei Nichtverfügbarkeit beide Felder leer lassen."
+    }
+  },
+  "selector": {
+    "manual_status": {
+      "options": {
+        "offered": "Angebot vorhanden",
+        "not_available": "Nicht verfügbar",
+        "remove": "Gespeichertes Ergebnis entfernen"
+      }
+    },
+    "manual_technology": {
+      "options": {
+        "dsl": "DSL / VDSL",
+        "fiber": "Glasfaser",
+        "cable": "Kabel",
+        "fixed_line": "Festnetz (Technik unbekannt)"
+      }
+    }
   }
 }

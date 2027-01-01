@@ -43,8 +43,8 @@ class Summary(Base):
             return data["checked_at"]
         if self.key == "sources":
             states = list(data["sources"].values())
-            return "ok" if states and all(x == "ok" for x in states) else "partial" if "ok" in states else "error"
-        if not any(x == "ok" for x in data["sources"].values()):
+            return "ok" if states and all(x == "ok" for x in states) else "partial" if any(x in ("ok", "manual") for x in states) else "error"
+        if not any(x in ("ok", "manual") for x in data["sources"].values()):
             return None
         return sum(row["status"] == "offered" for row in data["providers"].values())
     @property
@@ -72,8 +72,10 @@ class ProviderSensor(Base):
         return row.get(self.field) if row else ("unknown" if self.field == "status" else None)
     @property
     def extra_state_attributes(self):
-        if self.field != "status":
-            return {}
         row = self.coordinator.data["providers"].get(self.provider, {})
+        if self.field != "status":
+            if self.field in ("download_mbps", "upload_mbps"):
+                return {"source": row.get("source"), "detail": row.get("detail"), "evidence": row.get("evidence")}
+            return {}
         return {"source":row.get("source"), "detail":row.get("detail"),
                 "evidence":row.get("evidence"), "check_url":CATALOG.get(self.provider, ("", None))[1]}

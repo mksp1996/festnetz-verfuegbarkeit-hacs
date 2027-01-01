@@ -8,7 +8,7 @@ path = pathlib.Path(__file__).parents[1] / "custom_components" / "festnetz_verfu
 package = types.ModuleType("festnetz_verfuegbarkeit")
 package.__path__ = [str(path)]
 sys.modules[package.__name__] = package
-from festnetz_verfuegbarkeit import api, direct, alternatives
+from festnetz_verfuegbarkeit import api, direct, alternatives, supplements
 from festnetz_verfuegbarkeit.telekom import Address, CaptchaRequired
 
 ADDR = Address("12345", "Teststadt", "Teststraße", "1")
@@ -140,7 +140,8 @@ class TestDirectDiagnostics(unittest.IsolatedAsyncioTestCase):
         r=direct.parse_dg(payload,ADDR,"one")
         self.assertEqual((r.status,r.detail,r.download_mbps),("not_available","address_not_bookable_online",None))
         self.assertEqual(r.evidence,{"address_confirmed":True,"is_happy_flow":False,
-            "project_is_bookable":True,"retail_offer_count":4,"project_phase":"Planungsphase"})
+            "project_is_bookable":True,"retail_offer_count":4,"project_phase":"Planungsphase",
+            "listed_tariff_download_mbps":[100,300,500,1000]})
         r=direct.parse_dg({**payload,"address":{**a,"isHappyFlow":True},"projectIsBookable":False},ADDR,"one")
         self.assertEqual((r.status,r.detail),("not_available","project_not_bookable"))
         r=direct.parse_dg({**payload,"address":{**a,"isHappyFlow":None}},ADDR,"one")
@@ -172,6 +173,14 @@ class TestAlternatives(unittest.TestCase):
                    "maxBandwidthForAccessTechnology":{"DSL":{"value":100,"unit":"MEGABIT_PER_SECOND"}}}
         result = alternatives.parse_o2(payload,ADDR)
         self.assertEqual((result.status,result.technology,result.download_mbps,result.upload_mbps),("offered","dsl",100,None))
+        tariff_with_up = {**tariff, "tariffUploadBandWidth":"40 MBit/s"}
+        capped = alternatives.parse_o2({**payload,"tariffOffers":[tariff_with_up]},ADDR)
+        self.assertEqual((capped.download_mbps,capped.upload_mbps),(100,None))
+        self.assertEqual(capped.evidence["tariff_upload_max_mbps"],40)
+        uncapped = alternatives.parse_o2({**payload,"tariffOffers":[tariff_with_up],
+            "maxBandwidthForAccessTechnology":{"DSL":{"value":250,"unit":"MEGABIT_PER_SECOND"}}},ADDR)
+        self.assertEqual((uncapped.download_mbps,uncapped.upload_mbps),(250,40))
+        self.assertEqual(uncapped.evidence["upload_speed_basis"],"tariff_maximum")
         self.assertEqual(alternatives.parse_o2({**payload,"matchedAddress":{**row,"corrected":True}},ADDR).status,"unknown")
         self.assertEqual(alternatives.parse_o2({**payload,"tariffOffers":[mobile]},ADDR).status,"unknown")
         self.assertEqual(alternatives.parse_o2({**payload,"tariffOffers":[{**tariff,"specialReservation":True}]},ADDR).status,"unknown")
@@ -198,3 +207,52 @@ class TestAlternatives(unittest.TestCase):
         self.assertEqual(fields[f"{p}[addresscheckform][postcode]"],"12345")
         with self.assertRaises(direct.DirectError):
             alternatives.wt_form(form.replace("/internet-telefon/suchergebnis","/order-capture"),ADDR)
+
+
+class TestSupplements(unittest.TestCase):
+    def setUp(self):
+        from datetime import datetime, timezone
+        self.now = datetime(2027,1,1,tzinfo=timezone.utc)
+
+    def test_confirmed_manual_fallback(self):
+        from datetime import timedelta
+        base = api.Result("vodafone","Vodafone","not_checked",detail="captcha_required")
+        record = supplements.make_manual_record("offered","cable","1000","50",True,self.now)
+        out = supplements.supplement(base,record,self.now)
+        self.assertEqual((out.status,out.source,out.download_mbps,out.upload_mbps),("offered","manual",1000,50))
+        self.assertEqual(out.evidence["manual_result"]["auto_detail"],"captcha_required")
+        self.assertEqual(supplements.supplement(base,record,self.now+timedelta(days=30)).status,"not_checked")
+        auto_negative = api.Result("vodafone","Vodafone","not_available",source="vodafone")
+        self.assertEqual(supplements.supplement(auto_negative,record,self.now).status,"not_available")
+
+    def test_only_matching_manual_rates(self):
+        base = api.Result("o2","O2","offered","dsl",16,None,"o2")
+        manual = supplements.make_manual_record("offered","dsl","16","2",True,self.now)
+        out = supplements.supplement(base,manual,self.now)
+        self.assertEqual((out.download_mbps,out.upload_mbps,out.source),(16,2,"o2"))
+        self.assertEqual(out.evidence["manual_result"]["supplemented_fields"],["upload_mbps"])
+        wrong = supplements.make_manual_record("offered","dsl","50","20",True,self.now)
+        self.assertIsNone(supplements.supplement(base,wrong,self.now).upload_mbps)
+
+    def test_validation_and_regional_reference(self):
+        with self.assertRaises(ValueError):
+            supplements.make_manual_record("offered","dsl","100","20",False,self.now)
+        with self.assertRaises(ValueError):
+            supplements.make_manual_record("not_available","dsl","100","",True,self.now)
+        with self.assertRaises(ValueError):
+            supplements.make_manual_record("offered","dsl","-10","",True,self.now)
+        base = api.Result("dns_net","DNS:NET","not_checked",detail="direct_access_http_403")
+        result = supplements.supplement(base,None,self.now)
+        self.assertEqual(result.status,"not_checked")
+        self.assertEqual(result.evidence["regional_reference"]["scope"],"general_information_not_address_availability")
+
+    def test_apply_options_does_not_mutate_original(self):
+        from dataclasses import asdict
+        base = api.Result("pyur","PŸUR","not_checked",detail="captcha_required")
+        data = {"providers":{"pyur":asdict(base)},"sources":{"pyur":"captcha_required"},"checked_at":self.now}
+        record = supplements.make_manual_record("not_available",None,"","",True,self.now)
+        out = api.apply_supplements(data,{"pyur":record},self.now)
+        self.assertEqual(out["sources"]["pyur"],"manual")
+        self.assertEqual(out["providers"]["pyur"]["status"],"not_available")
+        self.assertEqual(data["providers"]["pyur"]["status"],"not_checked")
+        self.assertEqual(api.apply_supplements(data,{},self.now)["providers"]["pyur"]["status"],"not_checked")

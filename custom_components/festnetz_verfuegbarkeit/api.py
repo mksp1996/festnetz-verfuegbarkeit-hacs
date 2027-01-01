@@ -143,5 +143,22 @@ async def collect(address, settings):
         statuses[source] = "ok" if value and value[0].status != "unknown" else "unknown"
         for row in value:
             results[row.provider] = row
-    return {"providers": {key: asdict(value) for key, value in results.items()},
-            "sources": statuses, "checked_at": datetime.now(timezone.utc)}
+    now = datetime.now(timezone.utc)
+    data = {"providers": {key: asdict(value) for key, value in results.items()},
+            "sources": statuses, "checked_at": now}
+    return apply_supplements(data, settings.get("manual_results", {}), now)
+
+
+def apply_supplements(data, manual, now=None):
+    """Overlay locally stored confirmed data without repeating provider calls."""
+    from .supplements import supplement
+    now = now or datetime.now(timezone.utc)
+    manual = manual if isinstance(manual, dict) else {}
+    results = {}
+    statuses = dict(data["sources"])
+    for key, row in data["providers"].items():
+        result = supplement(Result(**row), manual.get(key), now)
+        results[key] = asdict(result)
+        if result.source == "manual":
+            statuses[key] = "manual"
+    return {**data, "providers": results, "sources": statuses}

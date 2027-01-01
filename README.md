@@ -1,6 +1,6 @@
 # Festnetz-Verfügbarkeit für Home Assistant (HACS)
 
-**Beta 0.3.1** — separate Integration für die adressbezogene Beobachtung von DSL, Kabel und Glasfaser in Deutschland. Kein Routerzugriff; keine Vertragsbestellung.
+**Beta 0.4.0** — separate Integration für die adressbezogene Beobachtung von DSL, Kabel und Glasfaser in Deutschland. Kein Routerzugriff; keine Vertragsbestellung.
 
 ## Automatische Direktabfragen (ohne Vergleichsdienst)
 
@@ -23,9 +23,20 @@
 | Easybell | DSL/Glasfaser; Vorleistungsnetz ist kein Nachweis für andere Verkaufsmarken |
 | energis | Tarifcheck erfordert CAPTCHA; Ausbauübersicht und VSE NET Vertriebspartnerliste bestätigen keine Adressbuchbarkeit |
 
-**Zehn automatische Abfragen**, ohne Login, API-Token oder Vergleichsdienst. Die neuen O2-, NetCologne- und wilhelm.tel-Abfragen wurden mit öffentlichen Beispieladressen erfolgreich getestet. O2 und NetCologne lieferten in den Live-Tests keine expliziten Uploadraten; diese bleiben unbekannt. Die sechs noch nicht automatisierbaren Anbieter bleiben als Geräte mit Status `not_checked` und Grund sichtbar. Bei jedem Anbieter verlinkt das Statusattribut `check_url` auf die offizielle manuelle Prüfung bzw. Anbieterwebsite. HTTP-Fehler bei der Recherche sind keine Aussage zur Verfügbarkeit an der Anschlussadresse.
+**Zehn automatische Abfragen**, ohne Login, API-Token oder Vergleichsdienst. Die neuen O2-, NetCologne- und wilhelm.tel-Abfragen wurden mit öffentlichen Beispieladressen erfolgreich getestet. O2 liefert im Tarifobjekt zusätzlich `tariffUploadBandWidth`: ab 0.4.0 wird der Wert ausgewertet. Ist die adressbezogene Downloadrate kleiner als die Tarifrate, bleibt der adressbezogene Upload unbekannt und die tarifliche Upload-Obergrenze wird in `evidence.tariff_upload_max_mbps` ausgewiesen; sonst kann der Tarif-Upload als entsprechend gekennzeichnete Höchstrate erscheinen. NetCologne liefert weiterhin keinen bestätigten Upload. Die sechs noch nicht automatisierbaren Anbieter bleiben als Geräte mit Status `not_checked` und Grund sichtbar. Bei jedem Anbieter verlinkt das Statusattribut `check_url` auf die offizielle manuelle Prüfung bzw. Anbieterwebsite. HTTP-Fehler bei der Recherche sind keine Aussage zur Verfügbarkeit an der Anschlussadresse.
 
-**Alternative Orientierung:** Der öffentliche [Breitbandatlas](https://gigabitgrundbuch.bund.de/GIGA/DE/Breitbandatlas/start.html) zeigt auch die Anbieter in einem 100-Meter-Raster. Die Kartenansicht ist nicht adressgenau und nicht tagesaktuell; eine Rastermeldung ist kein bestellbarer Tarif. Der direkte Zugriff auf die Karten-Anbieterdaten war im Test mit HTTP 403 blockiert. Deshalb werden daraus keine automatischen Statuswerte abgeleitet. Auch Ausbaukarten, Vorleistungsnetze und Geschäftskundenangebote ersetzen keine Privatkunden-Abfrage.
+**Alternative Orientierung:** Der öffentliche [Breitbandatlas](https://gigabitgrundbuch.bund.de/GIGA/DE/Breitbandatlas/start.html) zeigt die Breitbandversorgung in einem 100-Meter-Raster. Die Kartenansicht ist nicht adressgenau und nicht tagesaktuell; eine Rastermeldung ist kein bestellbarer Tarif. Der direkte Zugriff auf die Karten-Anbieterdaten war im Test mit HTTP 403 blockiert. Deshalb werden daraus keine automatischen Statuswerte abgeleitet. Auch Ausbaukarten, Vorleistungsnetze und Geschäftskundenangebote ersetzen keine Privatkunden-Abfrage.
+
+## Fehlende Angaben ergänzen (ab 0.4.0)
+
+Bei unvollständigen Abfragen enthält `evidence` die offizielle Prüfseite und, wo vorhanden, eine offizielle regionale Ausbau-/Netzgebietsreferenz. Diese Referenzen sind allgemeine Hinweise, keine automatischen Adressresultate. Deutsche Glasfaser zeigt zusätzlich die im Projekt gelisteten Download-Tarifstufen in `listed_tariff_download_mbps`, auch wenn die Adresse nicht buchbar ist. Die Geschwindigkeitssensoren bleiben in diesem Fall unbekannt.
+
+1. Einstellungen → Geräte & Dienste → Festnetz-Verfügbarkeit → Konfigurieren.
+2. Anbieter auswählen und die verlinkte offizielle Verfügbarkeitsprüfung für die eingerichtete Adresse durchführen (ggf. CAPTCHA im eigenen Browser lösen).
+3. Bestätigtes Angebot oder ausdrückliche Nichtverfügbarkeit eintragen. Technik, Download und Upload angeben, soweit bekannt. Unbekannte Geschwindigkeiten leer lassen.
+4. Bestätigung aktivieren und speichern. Die Geräte werden ohne erneute externe Abfrage aktualisiert.
+
+Ein manuell bestätigtes Ergebnis gilt 30 Tage. Es wird nur verwendet, wenn die automatische Prüfung unbekannt oder nicht durchgeführt ist, oder als Ergänzung einer fehlenden Rate bei übereinstimmender Technik und Downloadstufe. Es überschreibt nie eine aktuelle bestätigte automatische Verfügbarkeitsentscheidung. Quelle `manual` bzw. Detail `auto_offer_with_user_confirmed_rates` und `evidence.manual_result` kennzeichnen solche Angaben. Die ursprüngliche automatische Fehlermeldung bleibt als `auto_detail` erhalten. Manuelle Daten können jederzeit in den Optionen entfernt werden.
 
 Keine vollständige Marktabdeckung und kein CAPTCHA-Bypass. Nicht gefundene Adressen gelten als unbekannt, nicht automatisch als nicht verfügbar.
 
@@ -41,11 +52,11 @@ Bei manueller Installation den Ordner `custom_components/festnetz_verfuegbarkeit
 
 ## Geräte und Entitäten
 
-Seit 0.1.1 werden je Standort die bekannten Anbieter (16 in 0.3.1) als separate virtuelle Home-Assistant-Geräte mit je vier Entitäten registriert. Jeder unterstützte Anbieter erhält ein eigenes Gerät. Das Gerät **Festnetz Übersicht** (bzw. der gewählte Anzeigename) enthält die drei Übersichtssensoren und den Aktualisierungsbutton. Bestehende Entitäts-IDs und Konfiguration bleiben unverändert. Für das Update in HACS erneut herunterladen und Home Assistant neu starten; die Integration nicht löschen oder neu einrichten. Die Geräte werden beim erneuten Laden automatisch zugeordnet.
+Seit 0.1.1 werden je Standort die bekannten Anbieter (16 in 0.4.0) als separate virtuelle Home-Assistant-Geräte mit je vier Entitäten registriert. Jeder unterstützte Anbieter erhält ein eigenes Gerät. Das Gerät **Festnetz Übersicht** (bzw. der gewählte Anzeigename) enthält die drei Übersichtssensoren und den Aktualisierungsbutton. Bestehende Entitäts-IDs und Konfiguration bleiben unverändert. Für das Update in HACS erneut herunterladen und Home Assistant neu starten; die Integration nicht löschen oder neu einrichten. Die Geräte werden beim erneuten Laden automatisch zugeordnet.
 
 
 - Anbieter mit Angebot: Anzahl gemeldeter Anbieter, mit Anbieter-/Tarifdaten in Attribut `providers`; unbekannt, wenn alle Quellen fehlschlagen.
-- Datenquellen: ok / partial / error; je Quelle ein technischer Status in Attributen.
+- Datenquellen: ok / partial / error; je Quelle ein technischer Status in Attributen, einschließlich manual für manuell bestätigte Ergebnisse.
 - Letzter Prüfversuch: Zeitstempel (auch bei Fehlern).
 - Je Anbieter: Status, höchste gemeldete Downloadrate, dazugehöriger Upload, Technik.
 - Jetzt prüfen: manueller Refresh (frühestens eine Stunde seit dem letzten Versuch).
