@@ -42,6 +42,32 @@ class TestParse(unittest.TestCase):
         self.assertEqual((r.status,r.technology,r.download_mbps),("offered","fiber",None))
         self.assertEqual(direct.parse_inexio({"status":0,"isBookable":False}).status,"not_available")
         self.assertEqual(direct.parse_inexio({"status":1}).status,"unknown")
+    def test_inexio_selectable_dsl_only(self):
+        base = direct.parse_inexio({"status":0,"isBookable":True,"isFttcAvailable":True})
+        def card(down, up, button):
+            return f"""<div class="ftth-offers__tab-content">
+              <p class="ftth-offers__plan-box"><span class="ftth-offers__plan-box__label">Download bis zu</span>
+                <span class="ftth-offers__plan-box__value__text">{down} MBit/s</span></p>
+              <p class="ftth-offers__plan-box"><span class="ftth-offers__plan-box__label">Upload bis zu</span>
+                <span class="ftth-offers__plan-box__value__text">{up} MBit/s</span></p>
+              <button {button}>Tarif auswählen</button></div>"""
+        def payload(html):
+            return {"status":0,"_template":"Offer/GetList","html":html}
+        selectable = 'data-vcr-order="123" data-vcr-psi="456"'
+        generic = card(100, 20, 'data-vrc-order-group="ixdsl-100000"')
+        disabled = card(100, 20, selectable + " disabled")
+        lower = card(25, 2, selectable)
+        higher = card(60, 15, selectable)
+        self.assertEqual(direct.parse_inexio_dsl_tariffs(payload(generic + disabled), base), base)
+        result = direct.parse_inexio_dsl_tariffs(payload(generic + disabled + lower), base)
+        self.assertEqual((result.download_mbps, result.upload_mbps), (25, 2))
+        self.assertEqual(result.evidence["speed_basis"], "selectable_tariff_maximum")
+        result = direct.parse_inexio_dsl_tariffs(payload(higher + lower), base)
+        self.assertEqual((result.download_mbps, result.upload_mbps), (60, 15))
+        self.assertEqual(direct.parse_inexio_dsl_tariffs({"status":1}, base), base)
+        fiber = direct.parse_inexio({"status":0,"isBookable":True,"isFtthAvailable":True,"isFttcAvailable":True})
+        self.assertEqual(direct.parse_inexio_dsl_tariffs(payload(higher), fiber), fiber)
+
     def test_pick(self):
         self.assertIsNone(direct.pick([{"id":"one","text":"a"},{"id":"two","text":"a"}],lambda x:x["text"]=="a"))
         self.assertEqual(direct.pick([{"id":"one","text":"a"}]*2,lambda x:True)["id"],"one")

@@ -13,6 +13,8 @@ from . import api
 EASYBELL = "https://www.easybell.de/api/provider-availabilities/TAL"
 DG = "https://www.deutsche-glasfaser.de"
 INEXIO = "https://www.inexio.net/"
+INEXIO_DSL = INEXIO + "dsl-tarife"
+INEXIO_DSL_LIST_ID = "447"
 TIMEOUT = aiohttp.ClientTimeout(total=18)
 
 
@@ -179,15 +181,55 @@ def parse_inexio(payload):
                       "address_specific_speed_not_provided")
 
 
+def parse_inexio_dsl_tariffs(payload, availability):
+    """Read the highest actually selectable DSL tariff, not the general tariff catalog."""
+    if availability.status != "offered" or availability.technology != "dsl":
+        return availability
+    if not isinstance(payload, dict) or payload.get("status") != 0 or payload.get("_template") != "Offer/GetList":
+        return availability
+    html = payload.get("html")
+    if not isinstance(html, str):
+        return availability
+    # Reuse the lightweight HTML reader; the import is local to avoid a module cycle.
+    from .alternatives import Tree, rate_text
+    offers = []
+    for card in Tree(html).root.nodes("div", "ftth-offers__tab-content"):
+        # The refreshed DSL-list click target is generated only for selectable tariffs.
+        # Never visit that target or start an order.
+        buttons = [b for b in card.nodes("button") if b.attrs.get("data-vcr-order")
+                   and b.attrs.get("data-vcr-psi") and "disabled" not in b.attrs
+                   and b.attrs.get("aria-disabled") != "true"]
+        if not buttons:
+            continue
+        rates = {"Download bis zu": set(), "Upload bis zu": set()}
+        for box in card.nodes("p", "ftth-offers__plan-box"):
+            labels = list(box.nodes("span", "ftth-offers__plan-box__label"))
+            values = list(box.nodes("span", "ftth-offers__plan-box__value__text"))
+            if len(labels) != 1 or len(values) != 1:
+                continue
+            label = " ".join(labels[0].text().split())
+            value = rate_text(values[0].text())
+            if label in rates and value is not None and value > 0:
+                rates[label].add(value)
+        down, up = rates["Download bis zu"], rates["Upload bis zu"]
+        if len(down) != 1 or len(up) > 1:
+            continue
+        offers.append(api.Result(
+            "inexio", "inexio", "offered", "dsl", next(iter(down)), next(iter(up), None),
+            "inexio", "address_specific_tariff_maximum_not_line_rate",
+            {"address_confirmed": True, "speed_basis": "selectable_tariff_maximum"}))
+    return api.strongest(offers) if offers else availability
+
+
 async def check_inexio(address):
     async with aiohttp.ClientSession(timeout=TIMEOUT) as session:
         async with session.get(INEXIO, allow_redirects=False) as response:
             if response.status != 200:
                 raise DirectError("session_http_error")
             await response.read()
-        async def query(**kwargs):
+        async def query(url=INEXIO, **kwargs):
             params = {"type": "5000", **{f"tx_a3bvcheck_vcheck[{k}]": v for k, v in kwargs.items()}}
-            return await json_get(session, INEXIO, params)
+            return await json_get(session, url, params)
         async def choose(action, field, value, **known):
             data = await query(controller="Ajax", action=action, **{field: value}, **known)
             if data.get("status") != 0 or not isinstance(data.get("items"), dict):
@@ -210,7 +252,15 @@ async def check_inexio(address):
         result = await query(controller="Ajax", action="setAddress", zip=z, city=c, street=s, number=n)
         if result.get("status") not in (0, 6):
             return [unknown("inexio", "address_selection_failed")]
-        return [parse_inexio(await query(controller="Modal", action="get"))]
+        availability = parse_inexio(await query(controller="Modal", action="get"))
+        if availability.status == "offered" and availability.technology == "dsl":
+            try:
+                tariffs = await query(INEXIO_DSL, controller="Offer", action="getList", id=INEXIO_DSL_LIST_ID)
+                availability = parse_inexio_dsl_tariffs(tariffs, availability)
+            except (DirectError, aiohttp.ClientError, TimeoutError, ValueError):
+                # The verified availability remains useful if tariff retrieval fails.
+                pass
+        return [availability]
 
 EWE = "https://www.ewe.de/api/ratecalculatorinternet/"
 EWE_CONFIG = "{39928999-36A4-4DA7-92D9-09B914CAC8C3}"
