@@ -1,19 +1,33 @@
 # Festnetz-Verfügbarkeit für Home Assistant (HACS)
 
-**Beta 0.2.1** — separate Integration für die adressbezogene Beobachtung von DSL, Kabel und Glasfaser in Deutschland. Kein Routerzugriff; keine Vertragsbestellung.
+**Beta 0.3.0** — separate Integration für die adressbezogene Beobachtung von DSL, Kabel und Glasfaser in Deutschland. Kein Routerzugriff; keine Vertragsbestellung.
 
 ## Automatische Direktabfragen (ohne Vergleichsdienst)
 
-- Telekom (ACE / T-Map)
-- Stiegeler (dokumentierte regionale API)
-- Easybell (DSL/Glasfaser; Vorleistungsnetz ist kein Nachweis für andere Verkaufsmarken)
-- Deutsche Glasfaser (exakte Adressauswahl und Tarifabfrage)
-- inexio (exakte Adressauswahl, Buchbarkeit und Technik; keine verlässlichen adressgenauen Bandbreiten im Ergebnis)
+| Anbieter | Methode / Stand 01.01.2027 |
+| --- | --- |
+| Telekom | ACE / T-Map, adressbezogene Festnetz- und Glasfaserabfrage |
+| Vodafone | Offizieller Privatkundencheck fordert einen Sicherheitscode; Immobilienwirtschaft prüft Ausbau/Objektleistungen ebenfalls mit CAPTCHA und ersetzt keinen Privatkundentarif |
+| 1&1 | DSL- und Glasfaserprüfformulare untersucht; direkter Zugriff auf die Abfrageschnittstelle mit HTTP 403 abgewiesen |
+| O2 | **Neu:** offizieller Privatkunden-Tarifcheck; DSL, Kabel, FTTH; keine Mobilfunktarife oder Reservierungen |
+| Deutsche Glasfaser | Exakte Adressauswahl und Tarifabfrage; Buchbarkeitsmerkmale in den Statusattributen |
+| Stiegeler | Dokumentierte regionale Verfügbarkeits-API |
+| PŸUR | Offizieller Check durch CAPTCHA bzw. Zugriffsschutz geschützt |
+| NetCologne | **Neu:** Adress-ID und tatsächliche Privatkunden-Angebote; keine synthetischen Web-Frontend-Fallbacks oder Vorverkauf |
+| M-net | Geführte Adresssuche und Shop untersucht; benötigte öffentliche Ressourcen antworteten im Test mit HTTP 503 |
+| EWE | Tarifcheck mit Orts-/Straßenauswahl; ggf. Ortsteil ergänzen |
+| DNS:NET | Öffentlicher Shop besitzt Adress- und Produktschnittstellen; Zugriff auf die Adress-API im Test mit HTTP 403 abgewiesen |
+| htp | PLZ, Straße, Hausnummer, buchbare Privatkundentarife und Bandbreiten |
+| wilhelm.tel | **Neu:** normales öffentliches Verfügbarkeitsformular, exakte Ergebnisadresse, Tarifkarten mit Down- und Upload |
+| inexio | Exakte Adressauswahl, Buchbarkeit und Technik; keine verlässlichen adressgenauen Bandbreiten im Ergebnis |
+| Easybell | DSL/Glasfaser; Vorleistungsnetz ist kein Nachweis für andere Verkaufsmarken |
+| energis | Tarifcheck erfordert CAPTCHA; Ausbauübersicht und VSE NET Vertriebspartnerliste bestätigen keine Adressbuchbarkeit |
 
-- EWE (Tarifcheck mit Orts-/Straßenauswahl; ggf. Ortsteil ergänzen)
-- htp (PLZ, Straße, Hausnummer, buchbare Privatkundentarife und Bandbreiten)
+**Zehn automatische Abfragen**, ohne Login, API-Token oder Vergleichsdienst. Die neuen O2-, NetCologne- und wilhelm.tel-Abfragen wurden mit öffentlichen Beispieladressen erfolgreich getestet. O2 und NetCologne lieferten in den Live-Tests keine expliziten Uploadraten; diese bleiben unbekannt. Die sechs noch nicht automatisierbaren Anbieter bleiben als Geräte mit Status `not_checked` und Grund sichtbar. Bei jedem Anbieter verlinkt das Statusattribut `check_url` auf die offizielle manuelle Prüfung bzw. Anbieterwebsite. HTTP-Fehler bei der Recherche sind keine Aussage zur Verfügbarkeit an der Anschlussadresse.
 
-Alle sieben Abfragen sind automatisch aktiv, ohne Login oder API-Token. Die neuen Easybell-, Deutsche-Glasfaser-, inexio- EWE- und htp-Schnittstellen wurden mit öffentlichen Beispieladressen geprüft. Nicht unterstützte Anbieter bleiben als Geräte mit Status `not_checked` und Grund sichtbar, beispielsweise Vodafone/PŸUR/energis (CAPTCHA) oder 1&1 (HTTP 403). Weitere Anbieter wie O2, DNS:NET, M-net, NetCologne und wilhelm.tel sind noch nicht zuverlässig automatisch abfragbar. Keine vollständige Marktabdeckung und kein CAPTCHA-Bypass. Nicht gefundene Adressen gelten als unbekannt, nicht automatisch als nicht verfügbar.
+**Alternative Orientierung:** Der öffentliche [Breitbandatlas](https://gigabitgrundbuch.bund.de/GIGA/DE/Breitbandatlas/start.html) zeigt auch die Anbieter in einem 100-Meter-Raster. Die Kartenansicht ist nicht adressgenau und nicht tagesaktuell; eine Rastermeldung ist kein bestellbarer Tarif. Der direkte Zugriff auf die Karten-Anbieterdaten war im Test mit HTTP 403 blockiert. Deshalb werden daraus keine automatischen Statuswerte abgeleitet. Auch Ausbaukarten, Vorleistungsnetze und Geschäftskundenangebote ersetzen keine Privatkunden-Abfrage.
+
+Keine vollständige Marktabdeckung und kein CAPTCHA-Bypass. Nicht gefundene Adressen gelten als unbekannt, nicht automatisch als nicht verfügbar.
 
 ## HACS-Installation
 
@@ -27,7 +41,7 @@ Bei manueller Installation den Ordner `custom_components/festnetz_verfuegbarkeit
 
 ## Geräte und Entitäten
 
-Seit 0.1.1 werden je Standort die bekannten Anbieter (16 in 0.2.1) als separate virtuelle Home-Assistant-Geräte mit je vier Entitäten registriert. Jeder unterstützte Anbieter erhält ein eigenes Gerät. Das Gerät **Festnetz Übersicht** (bzw. der gewählte Anzeigename) enthält die drei Übersichtssensoren und den Aktualisierungsbutton. Bestehende Entitäts-IDs und Konfiguration bleiben unverändert. Für das Update in HACS erneut herunterladen und Home Assistant neu starten; die Integration nicht löschen oder neu einrichten. Die Geräte werden beim erneuten Laden automatisch zugeordnet.
+Seit 0.1.1 werden je Standort die bekannten Anbieter (16 in 0.3.0) als separate virtuelle Home-Assistant-Geräte mit je vier Entitäten registriert. Jeder unterstützte Anbieter erhält ein eigenes Gerät. Das Gerät **Festnetz Übersicht** (bzw. der gewählte Anzeigename) enthält die drei Übersichtssensoren und den Aktualisierungsbutton. Bestehende Entitäts-IDs und Konfiguration bleiben unverändert. Für das Update in HACS erneut herunterladen und Home Assistant neu starten; die Integration nicht löschen oder neu einrichten. Die Geräte werden beim erneuten Laden automatisch zugeordnet.
 
 
 - Anbieter mit Angebot: Anzahl gemeldeter Anbieter, mit Anbieter-/Tarifdaten in Attribut `providers`; unbekannt, wenn alle Quellen fehlschlagen.
@@ -57,12 +71,13 @@ actions:
 
 ## Datenschutz und Update
 
-Die lokal gespeicherte Anschlussadresse wird bei der Prüfung an die sieben genannten Anbieter gesendet. Es werden keine Bestellungen ausgelöst oder CAPTCHA-Schutzmaßnahmen umgangen. Bei einem Update werden die alten Vergleichs-Einstellungen und der gespeicherte Apify-Token aus der aktiven Konfiguration entfernt (alte Backups können ihn noch enthalten). Bestehende Entitäts-IDs und Geräte bleiben erhalten; HACS neu herunterladen und Home Assistant neu starten.
+Die lokal gespeicherte Anschlussadresse wird bei der Prüfung an die zehn automatisch abgefragten Anbieter gesendet. Es werden keine Bestellungen ausgelöst oder CAPTCHA-Schutzmaßnahmen umgangen. Bei einem Update werden die alten Vergleichs-Einstellungen und der gespeicherte Apify-Token aus der aktiven Konfiguration entfernt (alte Backups können ihn noch enthalten). Bestehende Entitäts-IDs und Geräte bleiben erhalten; HACS neu herunterladen und Home Assistant neu starten.
 
 ## Datenquellen
 
 - Telekom-Client übernommen aus dem eigenen Projekt [telekom-festnetz-hacs](https://github.com/mksp1996/telekom-festnetz-hacs) (ACE und T-Map, undokumentiert; eigener Client).
-- [Easybell](https://www.easybell.de/), [Deutsche Glasfaser](https://www.deutsche-glasfaser.de/glasfaser/verfuegbarkeitscheck), [inexio](https://www.inexio.net/) [EWE](https://www.ewe.de/internet) und [htp](https://www.htp.net/internet-verfuegbarkeit-pruefen) – öffentliche, undokumentierte Webschnittstellen
+- [Easybell](https://www.easybell.de/), [Deutsche Glasfaser](https://www.deutsche-glasfaser.de/glasfaser/verfuegbarkeitscheck), [inexio](https://www.inexio.net/), [EWE](https://www.ewe.de/internet) und [htp](https://www.htp.net/internet-verfuegbarkeit-pruefen) – öffentliche, undokumentierte Webschnittstellen
+- [O2](https://www.o2online.de/e-shop/internet-festnetz), [NetCologne](https://www.netcologne.de/privatkunden/verfuegbarkeit/) und [wilhelm.tel](https://www.wilhelm-tel.de/privatkundinnen) – öffentliche Tarifchecks, undokumentierte Webschnittstellen
 - [Stiegeler Verfügbarkeits-API](https://stiegeler.com/stiegeler-order-doc/)
 - [Breitbandatlas](https://gigabitgrundbuch.bund.de/GIGA/DE/Breitbandatlas/start.html) (Hintergrund, keine direkte Anbieterquelle)
 

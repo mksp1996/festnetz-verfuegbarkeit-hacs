@@ -13,21 +13,21 @@ STIEGELER = "https://stiegeler.com/wp-json/stiegeler-order/v1/availability"
 
 CATALOG = {
     "telekom": ("Telekom", "https://www.telekom.de/netz/dsl-vdsl-lte-verfuegbarkeit"),
-    "vodafone": ("Vodafone", "https://www.vodafone.de/privat/internet.html"),
+    "vodafone": ("Vodafone", "https://www.vodafone.de/privat/internet/verfuegbarkeit-pruefen.html"),
     "1und1": ("1&1", "https://dsl.1und1.de/dsl-verfuegbarkeit"),
-    "o2": ("O2", "https://www.o2online.de/internet-festnetz/"),
+    "o2": ("O2", "https://www.o2online.de/e-shop/internet-festnetz"),
     "deutsche_glasfaser": ("Deutsche Glasfaser", "https://www.deutsche-glasfaser.de/"),
     "stiegeler": ("Stiegeler", "https://stiegeler.com/verfuegbarkeit-pruefen/"),
-    "pyur": ("PŸUR", "https://www.pyur.com/"),
-    "netcologne": ("NetCologne", "https://www.netcologne.de/"),
+    "pyur": ("PŸUR", "https://www.pyur.com/privat/internet/verfuegbarkeit"),
+    "netcologne": ("NetCologne", "https://www.netcologne.de/privatkunden/verfuegbarkeit/"),
     "m_net": ("M-net", "https://www.m-net.de/"),
     "ewe": ("EWE", "https://www.ewe.de/"),
-    "dns_net": ("DNS:NET", "https://www.dns-net.de/"),
+    "dns_net": ("DNS:NET", "https://www.dns-net.de/verfuegbarkeit"),
     "htp": ("htp", "https://www.htp.net/internet-verfuegbarkeit-pruefen"),
-    "wilhelm_tel": ("wilhelm.tel", "https://www.wilhelm-tel.de/"),
+    "wilhelm_tel": ("wilhelm.tel", "https://www.wilhelm-tel.de/privatkundinnen"),
     "inexio": ("inexio", "https://www.inexio.net/"),
     "easybell": ("Easybell", "https://www.easybell.de/"),
-    "energis": ("energis", "https://www.energis.de/"),
+    "energis": ("energis", "https://energis.de/internet"),
 }
 
 @dataclass(frozen=True)
@@ -111,7 +111,7 @@ async def check_telekom(address):
 
 async def collect(address, settings):
     """All supported providers run on every check; no comparison service."""
-    from . import direct
+    from . import alternatives, direct
     jobs = {
         "telekom": check_telekom(address),
         "stiegeler": check_stiegeler(address),
@@ -120,10 +120,13 @@ async def collect(address, settings):
         "inexio": direct.check_inexio(address),
         "ewe": direct.check_ewe(address),
         "htp": direct.check_htp(address),
+        "netcologne": alternatives.check_netcologne(address),
+        "o2": alternatives.check_o2(address),
+        "wilhelm_tel": alternatives.check_wilhelm(address),
     }
     blocked = {"vodafone": "captcha_required", "pyur": "captcha_required",
-               "1und1": "direct_access_http_403", "o2": "no_verified_direct_interface",
-               "energis": "captcha_required", "dns_net": "no_verified_direct_interface"}
+               "1und1": "direct_access_http_403", "m_net": "direct_access_http_503",
+               "energis": "captcha_required", "dns_net": "direct_access_http_403"}
     results = {key: Result(key, name, "not_checked", detail=blocked.get(key, "no_verified_direct_interface"))
                for key, (name, _) in CATALOG.items()}
     statuses = {key: blocked.get(key, "manual_required") for key in CATALOG if key not in jobs}
@@ -132,7 +135,7 @@ async def collect(address, settings):
             raise value
         if isinstance(value, Exception):
             status = "captcha_required" if isinstance(value, telekom.CaptchaRequired) else "error"
-            if isinstance(value, direct.DirectError) and str(value) in ("http_401","http_403","http_429"):
+            if isinstance(value, direct.DirectError) and str(value) in ("http_401","http_403","http_429","http_503"):
                 status = str(value)
             statuses[source] = status
             results[source] = Result(source, CATALOG[source][0], "unknown", source=source, detail=status)

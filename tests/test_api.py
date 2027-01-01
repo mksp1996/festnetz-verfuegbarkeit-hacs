@@ -8,7 +8,7 @@ path = pathlib.Path(__file__).parents[1] / "custom_components" / "festnetz_verfu
 package = types.ModuleType("festnetz_verfuegbarkeit")
 package.__path__ = [str(path)]
 sys.modules[package.__name__] = package
-from festnetz_verfuegbarkeit import api, direct
+from festnetz_verfuegbarkeit import api, direct, alternatives
 from festnetz_verfuegbarkeit.telekom import Address, CaptchaRequired
 
 ADDR = Address("12345", "Teststadt", "Teststraße", "1")
@@ -54,9 +54,12 @@ class TestCollect(unittest.IsolatedAsyncioTestCase):
              patch.object(direct,"check_dg",AsyncMock(return_value=[api.Result("deutsche_glasfaser","Deutsche Glasfaser","unknown")])) as dg, \
              patch.object(direct,"check_inexio",AsyncMock(return_value=[api.Result("inexio","inexio","offered","fiber")])) as ix, \
              patch.object(direct,"check_ewe",AsyncMock(return_value=[api.Result("ewe","EWE","offered","fiber",1000)])) as ewe, \
-             patch.object(direct,"check_htp",AsyncMock(return_value=[api.Result("htp","htp","unknown")])) as htp:
+             patch.object(direct,"check_htp",AsyncMock(return_value=[api.Result("htp","htp","unknown")])) as htp, \
+             patch.object(alternatives,"check_netcologne",AsyncMock(return_value=[api.Result("netcologne","NetCologne","offered","fiber",1000)])) as nc, \
+             patch.object(alternatives,"check_o2",AsyncMock(return_value=[api.Result("o2","O2","offered","dsl",250)])) as o2, \
+             patch.object(alternatives,"check_wilhelm",AsyncMock(return_value=[api.Result("wilhelm_tel","wilhelm.tel","not_available")])) as wt:
             data=await api.collect(ADDR,{"telekom":False,"stiegeler":False,"enable_comparison":True,"apify_token":"old"})
-        for mock in (tel,sti,ea,dg,ix,ewe,htp):
+        for mock in (tel,sti,ea,dg,ix,ewe,htp,nc,o2,wt):
             mock.assert_awaited_once_with(ADDR)
         self.assertEqual(data["sources"]["telekom"],"captcha_required")
         self.assertEqual(data["providers"]["vodafone"]["status"],"not_checked")
@@ -109,3 +112,52 @@ class TestDirectDiagnostics(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r.status,"unknown")
         self.assertEqual(r.evidence,{"address_confirmed":True,"is_happy_flow":False,
             "project_is_bookable":True,"retail_offer_count":0})
+
+class TestAlternatives(unittest.TestCase):
+    def test_netcologne_only_exact_actual_offers(self):
+        row = {"zipCode":"12345","city":"Teststadt","street":"Teststraße",
+               "houseNrComplete":"1","hausLfdNr":42,"mandant":"NC","housePart":None}
+        promotion = {"technology":"FTTH","promotionId":"one","maxDownload":1000,"availability":"REALIZABLE"}
+        payload = {"address":row,"fallback":"NONE","landlinePromotions":[promotion]}
+        result = alternatives.parse_netcologne(payload,ADDR,42)
+        self.assertEqual((result.status,result.technology,result.download_mbps,result.upload_mbps),("offered","fiber",1000,None))
+        self.assertEqual(alternatives.parse_netcologne(payload,ADDR,43).status,"unknown")
+        self.assertEqual(alternatives.parse_netcologne({**payload,"fallback":"TECHNOLOGY"},ADDR,42).status,"unknown")
+        self.assertEqual(alternatives.parse_netcologne({**payload,"landlinePromotions":[{**promotion,"availability":"PRESALE"}]},ADDR,42).status,"unknown")
+        self.assertEqual(alternatives.parse_netcologne({**payload,"address":{**row,"mandant":"NA"}},ADDR,42).status,"unknown")
+
+    def test_o2_only_fixed_line_and_no_reservations(self):
+        row = {"zipCode":"12345","city":"Teststadt","street":"Teststraße","houseNumber":"1","corrected":False,"buildingParts":[]}
+        tariff = {"targetGroup":"PRIVATKUNDEN","specialReservation":False,"type":"DSL","accessTechnology":"DSL",
+                  "cmsTariffDescription":{"downloadBandwidthText":{"content":"250 MBit/s"},"uploadBandwidth":{"content":""}}}
+        mobile = {**tariff,"type":"FMS","accessTechnology":"FMS"}
+        payload = {"matchedAddress":row,"tariffOffers":[tariff,mobile],
+                   "maxBandwidthForAccessTechnology":{"DSL":{"value":100,"unit":"MEGABIT_PER_SECOND"}}}
+        result = alternatives.parse_o2(payload,ADDR)
+        self.assertEqual((result.status,result.technology,result.download_mbps,result.upload_mbps),("offered","dsl",100,None))
+        self.assertEqual(alternatives.parse_o2({**payload,"matchedAddress":{**row,"corrected":True}},ADDR).status,"unknown")
+        self.assertEqual(alternatives.parse_o2({**payload,"tariffOffers":[mobile]},ADDR).status,"unknown")
+        self.assertEqual(alternatives.parse_o2({**payload,"tariffOffers":[{**tariff,"specialReservation":True}]},ADDR).status,"unknown")
+        future = {**tariff,"accessTechnology":"FTTH","technologyAvailability":{"expansionStatus":"areaPlanned"}}
+        self.assertEqual(alternatives.parse_o2({**payload,"tariffOffers":[future]},ADDR).status,"unknown")
+        self.assertEqual(alternatives.parse_o2({**payload,"tariffOffers":[]},ADDR).status,"not_available")
+
+    def test_wilhelm_only_address_result_cards(self):
+        banner = '<div class="card-availability-check--success"><address>12345 Teststadt, Teststraße 1</address></div>'
+        card = """<div class="card card-product"><h2 class="product__title">Test fiber</h2>
+             <p class="product__attributes__entry icon--download">1.000 Mbit/s</p>
+             <p class="product__attributes__entry icon--upload">500 Mbit/s</p><a href="/order-capture?x=1">Bestellen</a></div>"""
+        result = alternatives.parse_wilhelm(banner+card,ADDR)
+        self.assertEqual((result.status,result.technology,result.download_mbps,result.upload_mbps),("offered","fiber",1000,500))
+        self.assertEqual(alternatives.parse_wilhelm(banner.replace("straße 1","straße 2")+card,ADDR).status,"unknown")
+        self.assertEqual(alternatives.parse_wilhelm(banner+card.replace("/order-capture?x=1","/info"),ADDR).status,"unknown")
+        self.assertEqual(alternatives.parse_wilhelm(banner.replace("--success","--failure"),ADDR).status,"not_available")
+
+    def test_wilhelm_form_only_goes_to_availability_result(self):
+        p = alternatives.WT_PREFIX
+        form = f'<form class="form--availability-check" name="addresscheckform" method="post" action="/internet-telefon/suchergebnis"><input type="hidden" name="{p}[__trustedProperties]" value="test"><input type="hidden" name="{p}[addresscheckform][productType]" value="ALL"></form>'
+        target, fields = alternatives.wt_form(form,ADDR)
+        self.assertEqual(target,"https://www.wilhelm-tel.de/internet-telefon/suchergebnis")
+        self.assertEqual(fields[f"{p}[addresscheckform][postcode]"],"12345")
+        with self.assertRaises(direct.DirectError):
+            alternatives.wt_form(form.replace("/internet-telefon/suchergebnis","/order-capture"),ADDR)
