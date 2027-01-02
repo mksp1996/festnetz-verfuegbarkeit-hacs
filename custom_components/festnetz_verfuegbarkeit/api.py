@@ -111,36 +111,63 @@ async def check_telekom(address):
 
 async def collect(address, settings):
     """All supported providers run on every check; no comparison service."""
-    from . import alternatives, direct
+    from . import alternatives, direct, pending
+    from functools import partial
     jobs = {
-        "telekom": check_telekom(address),
-        "stiegeler": check_stiegeler(address),
-        "easybell": direct.check_easybell(address),
-        "deutsche_glasfaser": direct.check_dg(address),
-        "inexio": direct.check_inexio(address),
-        "ewe": direct.check_ewe(address),
-        "htp": direct.check_htp(address),
-        "netcologne": alternatives.check_netcologne(address),
-        "o2": alternatives.check_o2(address),
-        "wilhelm_tel": alternatives.check_wilhelm(address),
+        "telekom": partial(check_telekom,address),
+        "stiegeler": partial(check_stiegeler,address),
+        "easybell": partial(direct.check_easybell,address),
+        "deutsche_glasfaser": partial(direct.check_dg,address),
+        "inexio": partial(direct.check_inexio,address),
+        "ewe": partial(direct.check_ewe,address),
+        "htp": partial(direct.check_htp,address),
+        "netcologne": partial(alternatives.check_netcologne,address),
+        "o2": partial(alternatives.check_o2,address),
+        "wilhelm_tel": partial(alternatives.check_wilhelm,address),
+        "1und1": partial(pending.check_1und1,address),
+        "dns_net": partial(pending.check_dns_net,address),
+        **{key:partial(pending.check_public_page,key) for key in pending.PUBLIC_PAGES},
     }
-    blocked = {"vodafone": "captcha_required", "pyur": "captcha_required",
-               "1und1": "direct_access_http_403", "m_net": "direct_access_http_503",
-               "energis": "captcha_required", "dns_net": "direct_access_http_403"}
-    results = {key: Result(key, name, "not_checked", detail=blocked.get(key, "no_verified_direct_interface"))
+
+    async def run(job):
+        # A single ordinary retry for transient failures; no retry for CAPTCHA,
+        # access denied, throttling or a provider's negative address result.
+        for attempt in range(2):
+            try:
+                return await job()
+            except (aiohttp.ClientConnectionError, TimeoutError, direct.DirectError) as exc:
+                transient = isinstance(exc,(aiohttp.ClientConnectionError,TimeoutError)) or str(exc) in (
+                    "http_500","http_502","http_503","http_504")
+                if attempt or not transient:
+                    raise
+                await asyncio.sleep(1)
+
+    results = {key: Result(key, name, "not_checked", detail="no_verified_direct_interface")
                for key, (name, _) in CATALOG.items()}
-    statuses = {key: blocked.get(key, "manual_required") for key in CATALOG if key not in jobs}
-    for source, value in zip(jobs, await asyncio.gather(*jobs.values(), return_exceptions=True)):
+    statuses = {key:"manual_required" for key in CATALOG if key not in jobs}
+    for source, value in zip(jobs, await asyncio.gather(*(run(job) for job in jobs.values()), return_exceptions=True)):
         if isinstance(value, asyncio.CancelledError):
             raise value
         if isinstance(value, Exception):
-            status = "captcha_required" if isinstance(value, telekom.CaptchaRequired) else "error"
-            if isinstance(value, direct.DirectError) and str(value) in ("http_401","http_403","http_429","http_503"):
+            if isinstance(value, telekom.CaptchaRequired):
+                status = "captcha_required"
+            elif isinstance(value, TimeoutError):
+                status = "timeout"
+            elif isinstance(value,aiohttp.ClientConnectionError):
+                status = "connection_error"
+            elif isinstance(value,direct.DirectError) and re.fullmatch(r"[a-z0-9_]{1,70}",str(value)):
                 status = str(value)
+            else:
+                status = "error"
             statuses[source] = status
             results[source] = Result(source, CATALOG[source][0], "unknown", source=source, detail=status)
             continue
-        statuses[source] = "ok" if value and value[0].status != "unknown" else "unknown"
+        row = next((r for r in value if r.provider==source), None)
+        if row is None:
+            statuses[source] = "empty_response"
+            results[source] = Result(source,CATALOG[source][0],"unknown",source=source,detail="empty_response")
+            continue
+        statuses[source] = "ok" if row.status in ("offered","not_available") else (row.detail or row.status)
         for row in value:
             results[row.provider] = row
     now = datetime.now(timezone.utc)

@@ -47,10 +47,10 @@ def unknown(provider, detail="address_not_confirmed", evidence=None):
 
 async def json_get(session, url, params):
     async with session.get(url, params=params, allow_redirects=False) as response:
-        if response.status in (401, 403, 429):
+        if response.status in (401, 403, 429, 500, 502, 503, 504):
             raise DirectError(f"http_{response.status}")
         if response.status != 200:
-            raise DirectError("http_error")
+            raise DirectError(f"http_{response.status}")
         return await response.json(content_type=None)
 
 
@@ -279,7 +279,7 @@ async def ewe_post(session, action, data):
         if response.status in (401, 403, 429):
             raise DirectError(f"http_{response.status}")
         if response.status != 200:
-            raise DirectError("http_error")
+            raise DirectError(f"http_{response.status}")
         return await response.json(content_type=None)
 
 
@@ -317,7 +317,7 @@ async def check_ewe(address):
             return [unknown("ewe")]
         matches = [c for c in cities if isinstance(c, dict) and normalize(c.get("cityName")) == normalize(address.city)]
         if not matches:
-            return [unknown("ewe", "city_not_found")]
+            return [unknown("ewe", "city_not_found", {"postcode_lookup_completed":True, "city_candidate_count":len(cities)})]
         if address.district:
             matches = [c for c in matches if normalize(c.get("cityPart")) == normalize(address.district)]
         else:
@@ -411,7 +411,7 @@ async def check_htp(address):
         if not isinstance(result, dict):
             return [unknown("htp", "invalid_response")]
         if result.get("success") == "false":
-            return [unknown("htp", "postcode_unknown_or_not_served")]
+            return [unknown("htp", "postcode_unknown_or_not_served", {"postcode_lookup_completed":True, "postcode_recognized":False, "address_confirmed":False})]
         response = result.get("response")
         streets = response.get("streets") if isinstance(response, dict) else None
         if result.get("success") != "true" or not isinstance(streets, list):

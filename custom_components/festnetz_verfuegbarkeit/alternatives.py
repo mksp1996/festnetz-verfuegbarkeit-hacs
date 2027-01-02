@@ -60,6 +60,53 @@ def parse_netcologne(payload, address, house_id):
     return unknown("netcologne", "no_confirmed_current_retail_tariff")
 
 
+def _nc_match(rows, address):
+    if not isinstance(rows, list):
+        return []
+    return [r for r in rows if exact(r, address, zip_key="zipCode", city_key="city",
+                     street_key="street", number_key="houseNrComplete") and r.get("mandant") == "NC"
+                   and (not address.district or normalize(r.get("district")) == normalize(address.district))]
+
+
+async def nc_autocomplete(session, address):
+    """Use the same staged public address index as the retail form."""
+    params = {"source":"NC_1", "zipCodePartial":address.postcode}
+    z = await json_get(session, NC + "addresses/zipCodes", params)
+    cities = z.get("zipCodes") if isinstance(z,dict) else None
+    if not isinstance(cities,list):
+        return None, "invalid_postcode_response"
+    exact_zip = [r for r in cities if isinstance(r,dict) and normalize(r.get("zipCode"))==normalize(address.postcode)]
+    if not exact_zip:
+        return None, "postcode_not_in_provider_index"
+    names = {r["city"] for r in exact_zip if isinstance(r.get("city"),str)
+             and normalize(r["city"]) == normalize(address.city)}
+    if len(names)!=1:
+        return None, "city_not_in_provider_index"
+    city = names.pop()
+    base = {"source":"NC_1","zipCode":address.postcode,"city":city}
+    prefix = re.sub(r"(?:straße|strasse|str\.)$", "",address.street,flags=re.I).strip() or address.street
+    streets = await json_get(session, NC + "addresses/streets", {**base,"streetPartial":prefix})
+    rows = streets.get("streets") if isinstance(streets,dict) else None
+    if not isinstance(rows,list):
+        return None, "invalid_street_response"
+    names = {r["street"] for r in rows if isinstance(r,dict) and isinstance(r.get("street"),str)
+             and normalize(r["street"])==normalize(address.street)}
+    if len(names)!=1:
+        return None, "street_not_in_provider_index"
+    street = names.pop()
+    number = address.house_number + address.house_number_suffix
+    houses = await json_get(session, NC + "addresses/houseNumbers",{**base,"street":street,"houseNrPartial":number})
+    rows = houses.get("houseNrs") if isinstance(houses,dict) else None
+    if not isinstance(rows,list):
+        return None, "invalid_house_response"
+    numbers = {str(r["houseNrComplete"]) for r in rows if isinstance(r,dict) and r.get("houseNrComplete") is not None
+               and normalize(r["houseNrComplete"])==normalize(number)}
+    if len(numbers)!=1:
+        return None, "house_not_in_provider_index"
+    response = await json_get(session, NC+"addresses",{**base,"street":street,"houseNr":numbers.pop()})
+    return response.get("addresses") if isinstance(response,dict) else None, "address_not_confirmed"
+
+
 async def check_netcologne(address):
     headers = {"X-NetCologne-Global-Correlation-ID": str(uuid4()),
                "X-NetCologne-AC-Business-Unit": "PK"}
@@ -70,11 +117,13 @@ async def check_netcologne(address):
         rows = p.get("addresses") if isinstance(p, dict) else None
         if not isinstance(rows, list):
             return [unknown("netcologne", "invalid_response")]
-        matches = [r for r in rows if exact(r, address, zip_key="zipCode", city_key="city",
-                     street_key="street", number_key="houseNrComplete") and r.get("mandant") == "NC"
-                   and (not address.district or normalize(r.get("district")) == normalize(address.district))]
+        matches = _nc_match(rows,address)
         if not matches:
-            return [unknown("netcologne")]
+            rows, reason = await nc_autocomplete(session,address)
+            matches = _nc_match(rows,address)
+            if not matches:
+                return [unknown("netcologne", reason, {"method":"staged_provider_address_index",
+                                                      "address_confirmed":False})]
         if len(matches) != 1 or matches[0].get("housePart"):
             return [unknown("netcologne", "ambiguous_building_part")]
         house_id = matches[0].get("hausLfdNr")
@@ -300,6 +349,16 @@ async def check_wilhelm(address):
                 raise DirectError(f"http_{response.status}")
             target, fields = wt_form(await response.text(), address)
         async with session.post(target, data=fields, allow_redirects=False) as response:
+            if response.status == 200:
+                return [parse_wilhelm(await response.text(), address)]
+            if response.status not in (302, 303):
+                raise DirectError(f"http_{response.status}")
+            location = urljoin(target, response.headers.get("Location", ""))
+            u = urlsplit(location)
+            if (u.scheme, u.netloc, u.path) != ("https", "www.wilhelm-tel.de", "/internet-telefon/suchergebnis"):
+                raise DirectError("unexpected_result_redirect")
+        # A regular form-result redirect; never follow checkout or third-party URLs.
+        async with session.get(location, allow_redirects=False) as response:
             if response.status != 200:
                 raise DirectError(f"http_{response.status}")
             return [parse_wilhelm(await response.text(), address)]

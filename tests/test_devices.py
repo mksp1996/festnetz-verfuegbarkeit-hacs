@@ -67,7 +67,7 @@ class TestDevices(unittest.IsolatedAsyncioTestCase):
             groups.setdefault(device, set()).add(entity._attr_unique_id)
         self.assertEqual(groups, {
             ("festnetz_verfuegbarkeit", "location-a:overview"): {
-                "location-a_available_count", "location-a_sources", "location-a_checked_at", "location-a_refresh"},
+                "location-a_available_count", "location-a_sources", "location-a_checked_at", "location-a_failed_count", "location-a_refresh"},
             ("festnetz_verfuegbarkeit", "location-a:provider:telekom"): {
                 "location-a_telekom_status", "location-a_telekom_download_mbps",
                 "location-a_telekom_upload_mbps", "location-a_telekom_technology"},
@@ -82,3 +82,10 @@ class TestDevices(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(ids), 3)
         self.assertEqual(first._attr_name, "Festnetz Telekom Status")
         self.assertEqual(first._attr_unique_id, "location-a_telekom_status")
+
+    def test_failure_overview_excludes_confirmed_negative_and_manual(self):
+        self.coordinator.data["sources"]={"telekom":"ok","vodafone":"captcha_required",
+                                          "1und1":"direct_access_http_403","htp":"manual"}
+        entity=self.sensor.Summary(self.coordinator,self.entry,"failed_count")
+        self.assertEqual(entity.native_value,2)
+        self.assertEqual({row["provider"] for row in entity.extra_state_attributes["providers"]},{"vodafone","1und1"})

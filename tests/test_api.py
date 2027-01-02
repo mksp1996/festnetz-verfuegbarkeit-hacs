@@ -8,7 +8,7 @@ path = pathlib.Path(__file__).parents[1] / "custom_components" / "festnetz_verfu
 package = types.ModuleType("festnetz_verfuegbarkeit")
 package.__path__ = [str(path)]
 sys.modules[package.__name__] = package
-from festnetz_verfuegbarkeit import api, direct, alternatives, supplements
+from festnetz_verfuegbarkeit import api, direct, alternatives, supplements, pending
 from festnetz_verfuegbarkeit.telekom import Address, CaptchaRequired
 
 ADDR = Address("12345", "Teststadt", "Teststraße", "1")
@@ -83,11 +83,19 @@ class TestCollect(unittest.IsolatedAsyncioTestCase):
              patch.object(direct,"check_htp",AsyncMock(return_value=[api.Result("htp","htp","unknown")])) as htp, \
              patch.object(alternatives,"check_netcologne",AsyncMock(return_value=[api.Result("netcologne","NetCologne","offered","fiber",1000)])) as nc, \
              patch.object(alternatives,"check_o2",AsyncMock(return_value=[api.Result("o2","O2","offered","dsl",250)])) as o2, \
-             patch.object(alternatives,"check_wilhelm",AsyncMock(return_value=[api.Result("wilhelm_tel","wilhelm.tel","not_available")])) as wt:
+             patch.object(alternatives,"check_wilhelm",AsyncMock(return_value=[api.Result("wilhelm_tel","wilhelm.tel","not_available")])) as wt, \
+             patch.object(pending,"check_public_page",AsyncMock(side_effect=lambda key:[pending.incomplete(key,"captcha_required")])) as pp, \
+             patch.object(pending,"check_1und1",AsyncMock(return_value=[pending.incomplete("1und1","direct_access_http_403")])) as one, \
+             patch.object(pending,"check_dns_net",AsyncMock(return_value=[pending.incomplete("dns_net","direct_access_http_403")])) as dns:
             data=await api.collect(ADDR,{"telekom":False,"stiegeler":False,"enable_comparison":True,"apify_token":"old"})
         for mock in (tel,sti,ea,dg,ix,ewe,htp,nc,o2,wt):
             mock.assert_awaited_once_with(ADDR)
         self.assertEqual(data["sources"]["telekom"],"captcha_required")
+        self.assertEqual(pp.await_count,4)
+        one.assert_awaited_once_with(ADDR)
+        dns.assert_awaited_once_with(ADDR)
+        self.assertEqual(data["sources"]["dns_net"],"direct_access_http_403")
+        self.assertEqual(len(data["providers"]),16)
         self.assertEqual(data["providers"]["vodafone"]["status"],"not_checked")
         self.assertNotIn("check24_apify",data["sources"])
         self.assertEqual(data["providers"]["easybell"]["download_mbps"],100)
@@ -256,3 +264,40 @@ class TestSupplements(unittest.TestCase):
         self.assertEqual(out["providers"]["pyur"]["status"],"not_available")
         self.assertEqual(data["providers"]["pyur"]["status"],"not_checked")
         self.assertEqual(api.apply_supplements(data,{},self.now)["providers"]["pyur"]["status"],"not_checked")
+
+
+class TestPendingSources(unittest.IsolatedAsyncioTestCase):
+    async def test_nc_staged_zip_lookup_negative_is_not_availability(self):
+        with patch.object(alternatives,"json_get",AsyncMock(return_value={"zipCodes":[]})):
+            rows,reason=await alternatives.nc_autocomplete(None,ADDR)
+        self.assertIsNone(rows)
+        self.assertEqual(reason,"postcode_not_in_provider_index")
+
+    async def test_nc_staged_lookup_exact_address(self):
+        row={"zipCode":"12345","city":"Teststadt","street":"Teststr.","houseNrComplete":"1","mandant":"NC","hausLfdNr":42}
+        responses=[{"zipCodes":[{"zipCode":"12345","city":"Teststadt"}]},
+                   {"streets":[{"street":"Teststr."}]},
+                   {"houseNrs":[{"houseNrComplete":"1"}]},
+                   {"addresses":[row]}]
+        with patch.object(alternatives,"json_get",AsyncMock(side_effect=responses)) as get:
+            result,reason=await alternatives.nc_autocomplete(None,ADDR)
+        self.assertEqual(result,[row])
+        self.assertEqual(get.await_count,4)
+        self.assertEqual(alternatives._nc_match(result,ADDR),[row])
+
+    def test_dns_retail_and_negative(self):
+        building={"zip":"12345","city":"Teststadt","street":"Teststr.","hnr":"1"}
+        item={"id":"fiber_500","tech":"FTTH","infoUrl":None,"bandwidthDownMax":500000,"bandwidthUpMax":250000}
+        payload={"success":True,"building":building,"products":[item]}
+        row=pending.parse_dns_products(payload,ADDR)
+        self.assertEqual((row.status,row.technology,row.download_mbps,row.upload_mbps),("offered","fiber",500,250))
+        self.assertEqual(pending.parse_dns_products({**payload,"products":[]},ADDR).status,"not_available")
+        self.assertEqual(pending.parse_dns_products({**payload,"building":{**building,"hnr":"2"}},ADDR).status,"unknown")
+        self.assertEqual(pending.parse_dns_products({**payload,"products":[{**item,"infoUrl":"/contact"}]},ADDR).status,"unknown")
+
+    async def test_dns_denied_stops(self):
+        with patch.object(pending,"json_get",AsyncMock(side_effect=direct.DirectError("http_403"))) as get:
+            result=(await pending.check_dns_net(ADDR))[0]
+        self.assertEqual(result.status,"not_checked")
+        self.assertEqual(result.detail,"direct_access_http_403")
+        self.assertEqual(get.await_count,1)
